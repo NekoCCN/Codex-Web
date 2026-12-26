@@ -1,0 +1,12 @@
+/dist/
+/node_modules/
+/artifacts/
+.env
+.env.*
+*.log
+*.sqlite*
+*.pem
+.omo_web/
+.codegraph/
+.DS_Store
+/.codex-web/

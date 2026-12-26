@@ -1,0 +1,146 @@
+import { sessionPath, type Api } from "./api.ts";
+import { byId, button, el, errorText, field, fold, notice, option, str, type Wire } from "./dom.ts";
+import { tr } from "./locale.ts";
+
+export type PanelActions = {
+  cwd: string;
+  inspect: (input: Wire) => Promise<Wire>;
+  save: (settings: Wire) => void;
+  run: (action: string, fields?: Wire) => void;
+  draft: (text: string) => void;
+};
+
+export function choice(label: string, name: string, current: string, options: readonly (readonly [string, string])[]) {
+  const select = el("select");
+  select.name = name;
+  if (!options.some(([id]) => id === current)) {
+    const fallback = option(current || tr("未报告", "Not reported"), current);
+    fallback.disabled = true;
+    select.append(fallback);
+  }
+  for (const [id, title] of options) select.append(option(title, id));
+  select.value = current;
+  return field(label, select);
+}
+
+export function section(key: string, label: string, ...content: HTMLElement[]) {
+  const node = fold(label, ...content);
+  node.classList.add("metric-breakdown");
+  node.dataset.panel = key;
+  return node;
+}
+
+export function bindProviderPanel(api: Api, providerControls: (state: Wire, actions: PanelActions) => HTMLElement[]) {
+  const panel = byId("provider-panel", HTMLElement);
+  const body = el("fieldset", "stack stack--tight");
+  const status = el("p", "small muted");
+  status.setAttribute("role", "status");
+  const receipt = el("div", "stack stack--tight");
+  const refresh = button(tr("刷新", "Refresh"), () => void load(), "button--quiet small");
+  panel.querySelector("header")!.append(refresh);
+  panel.append(status, receipt, body);
+  let active: { id: string; cwd: string; changed: () => void; draft: (text: string) => void } | undefined;
+  let read: AbortController | undefined;
+  let focusPanel: string | undefined;
+
+  function clearReceipt() {
+    const link = receipt.querySelector("a");
+    if (link) URL.revokeObjectURL(link.href);
+    receipt.replaceChildren();
+  }
+
+  function report(message: string, error = false) {
+    status.classList.toggle("error", error);
+    notice(status, message);
+  }
+
+  async function load(endpoint?: "settings" | "actions", input?: Wire) {
+    const owner = active;
+    if (!owner || refresh.disabled) return;
+    const path = sessionPath(owner.id) + "/provider";
+    const opened = new Set([...body.querySelectorAll<HTMLDetailsElement>("details[open]")].map(item => item.dataset.panel));
+    const focused = document.activeElement;
+    const fieldName = focused instanceof HTMLInputElement || focused instanceof HTMLSelectElement ? focused.name : "";
+    const shouldFocus = body.contains(focused);
+    refresh.disabled = body.disabled = true;
+    body.setAttribute("aria-busy", "true");
+    clearReceipt();
+    report(endpoint ? tr("操作中…", "Working…") : tr("正在读取设置…", "Loading settings…"));
+    let confirmed = false;
+    try {
+      if (endpoint) {
+        const result = await api.request(path + "-" + endpoint, input, AbortSignal.timeout(100_000));
+        confirmed = true;
+        if (active !== owner) return;
+        if (input?.action === "export_markdown") {
+          const markdown = str(result.markdown);
+          if (!markdown) throw new Error(tr("未收到对话正文。", "No conversation text was returned."));
+          const file = el("a", "break", tr("下载 Markdown", "Download Markdown"));
+          file.download = "codex-session.md";
+          file.href = URL.createObjectURL(new Blob([markdown], { type: "text/markdown;charset=utf-8" }));
+          receipt.append(file);
+          file.click();
+          report(tr("已生成导出文件。", "Export ready."));
+          return;
+        }
+        owner.changed();
+      }
+      read = new AbortController();
+      const state = await api.request(path, undefined, AbortSignal.any([read.signal, AbortSignal.timeout(40_000)]));
+      if (active !== owner) return;
+      const actions: PanelActions = {
+        cwd: owner.cwd,
+        inspect: input => api.request(path + "-actions", input, AbortSignal.timeout(30_000)),
+        save: data => void load("settings", data),
+        run: (action, fields) => void load("actions", { action, ...fields }),
+        draft: owner.draft,
+      };
+      const sections = providerControls(state, actions);
+      const firstLoad = !body.childElementCount;
+      body.replaceChildren(...sections);
+      for (const part of body.querySelectorAll<HTMLDetailsElement>("details")) {
+        part.open = opened.has(part.dataset.panel) || Boolean(focusPanel && (focusPanel === part.dataset.panel || part.querySelector('[data-panel="' + CSS.escape(focusPanel) + '"]')))
+          || (firstLoad && !focusPanel && part === body.querySelector("details"));
+      }
+      report(confirmed ? tr("操作已确认。", "Confirmed.") : "");
+    } catch (error) {
+      if (active !== owner) return;
+      report((confirmed ? tr("操作已确认，刷新失败。", "Confirmed. Refresh failed. ") : "") + errorText(error), true);
+    } finally {
+      if (active === owner) {
+        read = undefined;
+        refresh.disabled = body.disabled = false;
+        body.removeAttribute("aria-busy");
+        const section = [...body.querySelectorAll<HTMLDetailsElement>("details")].find(part => part.dataset.panel === focusPanel);
+        if (section) section.querySelector("summary")?.focus();
+        else if (shouldFocus) (fieldName ? [...body.querySelectorAll<HTMLElement>("[name]")].find(node => node.getAttribute("name") === fieldName) ?? refresh : refresh).focus({ preventScroll: true });
+        focusPanel = undefined;
+      }
+    }
+  }
+
+  function reset() {
+    active = undefined;
+    read?.abort();
+    read = undefined;
+    refresh.disabled = body.disabled = false;
+    clearReceipt();
+    body.replaceChildren();
+    panel.hidden = true;
+  }
+  function show(id: string, cwd: string, changed: () => void, draft: (text: string) => void, target?: string, reload = false) {
+    if (active?.id === id) {
+      if (target || (reload && !body.contains(document.activeElement))) {
+        focusPanel = target;
+        void load();
+      }
+      return;
+    }
+    reset();
+    active = { id, cwd, changed, draft };
+    focusPanel = target;
+    panel.hidden = false;
+    void load();
+  }
+  return { show, reset };
+}

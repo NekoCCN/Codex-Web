@@ -1,0 +1,73 @@
+import { z } from "zod";
+
+const id = z.string().min(1).max(200).regex(/^[\w.-]+$/u);
+const opaque = z.string().regex(/^[0-9a-f]{64}$/u);
+const prompt = z.string().max(200_000).refine(text => text.trim().length > 0 && !text.includes("\0"));
+
+export const providerSettings = z.strictObject({
+  mode: z.enum(["default", "plan"]).optional(),
+  personality: z.enum(["none", "friendly", "pragmatic"]).optional(),
+  summary: z.enum(["auto", "concise", "detailed", "none"]).optional(),
+  approvalPolicy: z.enum(["on-request", "untrusted"]).optional(),
+  sandbox: z.enum(["readOnly", "workspaceWrite"]).optional(),
+}).refine(settings => Object.keys(settings).length > 0);
+
+export const providerControl = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("review"),
+    target: z.enum(["uncommittedChanges", "baseBranch", "commit", "custom"]),
+    value: z.string().trim().min(1).max(6000).optional(),
+  }).refine(({ target, value }) => {
+    if (target === "uncommittedChanges") return value === undefined;
+    if (!value || value.includes("\0")) return false;
+    if (target === "commit") return /^[\da-f]{7,64}$/iu.test(value);
+    if (target === "baseBranch") return /^(?![-.])(?!.*\.\.)[\w./-]{1,240}$/u.test(value);
+    return true;
+  }),
+  z.strictObject({
+    action: z.literal("goal"),
+    objective: z.string().trim().min(1).max(8000).optional(),
+    status: z.enum(["active", "paused", "complete"]).optional(),
+    tokenBudget: z.number().int().positive().max(1_000_000_000).nullable().optional(),
+  }).refine(value => Object.keys(value).length > 1),
+  z.strictObject({ action: z.literal("export_markdown") }),
+  z.strictObject({ action: z.literal("goal_clear") }),
+  z.strictObject({ action: z.literal("memory"), enabled: z.boolean() }),
+  z.strictObject({ action: z.literal("terminal_stop"), id }),
+  z.strictObject({ action: z.literal("terminals_clean") }),
+  z.strictObject({ action: z.literal("queue_delete"), id }),
+  z.strictObject({ action: z.literal("queue_start"), id }),
+  z.strictObject({ action: z.literal("queue_update"), id, text: prompt }),
+  z.strictObject({ action: z.literal("queue_reorder"), ids: z.array(id).min(1).max(256).refine(ids => new Set(ids).size === ids.length) }),
+  z.strictObject({ action: z.literal("mcp_reload") }),
+  z.strictObject({ action: z.literal("resources"), kind: z.enum(["mcp", "plugins", "apps"]) }),
+  z.strictObject({ action: z.literal("plugin_read"), id: opaque }),
+  z.strictObject({ action: z.literal("plugin_toggle"), id: opaque, enabled: z.boolean() }),
+]);
+
+type Limit = { usedPercent: number; resetsAt?: number; windowDurationMins?: number };
+type Feature = { name: string; enabled: boolean };
+
+export type ProviderSettings = z.infer<typeof providerSettings>;
+export type ProviderControl = z.infer<typeof providerControl>;
+export type ProviderOptions = {
+  shared?: boolean;
+  updatePlanSource?: "web" | "profile" | "native";
+  mode: "default" | "plan";
+  personality: "none" | "friendly" | "pragmatic";
+  summary: "auto" | "concise" | "detailed" | "none";
+  multiAgentMode: "explicitRequestOnly" | "proactive" | "custom";
+  approvalPolicy: string;
+  sandbox: string;
+  networkAccess?: boolean;
+  memoryMode?: "enabled" | "disabled";
+  goal?: { objective: string; status: string; tokenBudget: number | null; tokensUsed: number; timeUsedSeconds: number } | null;
+  terminals?: { id: string; command: string }[];
+  queue?: { id: string; text: string }[];
+  account?: { type: string; planType?: string } | null;
+  rateLimits?: { primary?: Limit; secondary?: Limit };
+  diff?: string;
+  skills?: (Feature & { description: string })[];
+  plugins?: Feature[];
+  hooks?: Feature[];
+};

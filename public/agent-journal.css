@@ -1,0 +1,454 @@
+#runtime-subagent > .execution-section:has(> .execution-roster) {
+  gap: var(--s2);
+  padding: var(--s1) 0 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+#runtime-subagent > .execution-section:has(.task-run[open]) { padding: 0; }
+#runtime-subagent > .execution-section:has(.task-run[open]) > h3 {
+  position: absolute;
+  inline-size: var(--stroke);
+  block-size: var(--stroke);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#runtime-subagent .execution-roster { gap: var(--s2); }
+#runtime-subagent .execution-roster > li {
+  --task-ink: var(--muted);
+  --task-wash: var(--inset);
+  --task-edge: var(--line);
+  --task-spine: var(--edge);
+}
+#runtime-subagent .execution-roster > li:has(.execution-state[data-state="running"]) {
+  --task-ink: var(--accent);
+  --task-wash: var(--accent-tint);
+  --task-edge: color-mix(in srgb, var(--accent), transparent 55%);
+  --task-spine: var(--accent);
+}
+#runtime-subagent .execution-roster > li:has(.execution-state[data-state="completed"]) {
+  --task-ink: var(--success);
+  --task-wash: var(--success-tint);
+  --task-edge: color-mix(in srgb, var(--success), transparent 55%);
+  --task-spine: var(--success);
+}
+#runtime-subagent .execution-roster > li:has(.execution-state:is([data-state="failed"], [data-state="error"], [data-state="lost"])) {
+  --task-ink: var(--error);
+  --task-wash: var(--error-tint);
+  --task-edge: color-mix(in srgb, var(--error), transparent 50%);
+  --task-spine: var(--error);
+}
+
+#runtime-subagent .task-run {
+  border: var(--stroke) solid var(--material-line);
+  border-radius: var(--r2);
+  background-color: var(--surface);
+  box-shadow: 0 2px 6px var(--material-depth);
+}
+
+#runtime-subagent .task-run > summary {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  column-gap: var(--s2);
+  row-gap: var(--s1);
+  align-items: baseline;
+  padding: var(--s2) var(--s6) var(--s2) var(--s3);
+  border-radius: calc(var(--r2) - var(--stroke));
+  line-height: 1.3;
+}
+#runtime-subagent .task-run > summary:not(:hover, :active) { background: transparent; }
+#runtime-subagent .task-run:has(> summary:hover) {
+  border-block-color: var(--task-edge);
+  border-inline-end-color: var(--task-edge);
+}
+#runtime-subagent .task-run > summary::before {
+  inset-inline: auto var(--s3);
+  inset-block-start: calc(50% - var(--s1));
+  inline-size: var(--s2);
+  block-size: var(--s2);
+  color: var(--muted);
+  transition: transform var(--motion-disclosure), color var(--motion-tint);
+}
+#runtime-subagent .task-run:has(> summary:hover) > summary::before { color: var(--task-ink); }
+#runtime-subagent .task-run > summary:focus-visible { outline-offset: calc(-1 * var(--focus)); }
+#runtime-subagent .task-run > summary .execution-heading { display: contents; }
+#runtime-subagent .task-run > summary strong {
+  grid-area: 2 / 1 / auto / -1;
+  min-inline-size: 0;
+  color: var(--ink);
+  font-size: var(--body);
+  text-wrap: pretty;
+}
+#runtime-subagent .task-run > summary .execution-meta { grid-area: 1 / 2; margin: 0; }
+
+#runtime-subagent .task-run > summary .execution-state {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--s2);
+  min-inline-size: 0;
+  padding: var(--s1) var(--s2);
+  border: var(--stroke) solid var(--task-edge);
+  border-radius: var(--pill);
+  background: var(--surface);
+  color: var(--task-ink);
+  font-size: var(--caption);
+  font-weight: 650;
+  text-align: start;
+}
+
+#runtime-subagent .task-run > summary .execution-state::before {
+  content: "";
+  flex: none;
+  inline-size: var(--s2);
+  block-size: var(--s2);
+  border: var(--stroke) solid currentColor;
+  border-radius: var(--pill);
+}
+#runtime-subagent .task-run > summary .execution-state[data-state="running"]::before { background: currentColor; }
+#runtime-subagent .task-run > summary .execution-state[data-state="completed"]::before {
+  border-block-start: 0;
+  border-inline-start: 0;
+  border-width: var(--focus);
+  border-radius: 0;
+  inline-size: var(--s1);
+  margin-inline-end: var(--s1);
+  transform: rotate(45deg);
+}
+#runtime-subagent .task-run > summary .execution-state:is([data-state="failed"], [data-state="error"], [data-state="lost"])::before {
+  border-radius: 0;
+  transform: rotate(45deg);
+}
+
+#runtime-subagent .task-run[open] { background-image: none; }
+#runtime-subagent .task-run[open] > summary {
+  padding: var(--s2) var(--s3) var(--s3);
+  border-block-end: var(--stroke) solid var(--line);
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  background: color-mix(in oklab, var(--task-wash) 44%, var(--surface));
+}
+#runtime-subagent .task-run[open] > summary:hover {
+  background: color-mix(in srgb, var(--task-wash), var(--hover) 55%);
+}
+#runtime-subagent .task-run[open] > summary::before { color: var(--task-ink); }
+#runtime-subagent .task-run[open] > summary strong {
+  grid-row: 1;
+  font-size: var(--h3);
+  line-height: 1.25;
+}
+#runtime-subagent .task-run[open] > summary .execution-state,
+#runtime-subagent .task-run[open] > summary .execution-meta { grid-row: 2; }
+#runtime-subagent .task-run[open] > .fold-body {
+  padding: var(--s3);
+  gap: var(--s2);
+}
+#runtime-subagent .task-reader-navigation {
+  border-block-end: var(--stroke) solid var(--line);
+  padding-block-end: var(--s2);
+}
+#runtime-subagent .task-reader-navigation .button { padding-inline: var(--s2); }
+#runtime-subagent .task-description { max-inline-size: var(--measure); }
+#runtime-subagent .task-run .task-metadata { margin-block-start: var(--s1); }
+
+:is(#runtime-subagent, #task-reader-dialog) .task-output {
+  position: relative;
+  border-block: var(--stroke) solid var(--line);
+  padding-block: var(--s2);
+}
+:is(#runtime-subagent, #task-reader-dialog) .task-output::before {
+  content: "";
+  position: absolute;
+  inset-block-start: calc(-1 * var(--stroke));
+  inset-inline: 0;
+  block-size: var(--focus);
+  pointer-events: none;
+  background: var(--accent);
+  transform-origin: 50% 50%;
+}
+:is(#runtime-subagent, #task-reader-dialog) .task-output-actions { gap: var(--s1); }
+:is(#runtime-subagent, #task-reader-dialog) .task-output-actions .button {
+  padding-inline: var(--s2);
+  border-color: var(--line);
+  border-radius: var(--r1);
+  background: var(--surface);
+  color: var(--ink);
+}
+:is(#runtime-subagent, #task-reader-dialog) .task-output-actions button[aria-disabled="true"] {
+  color: var(--muted);
+  background: transparent;
+  opacity: 1;
+}
+:is(#runtime-subagent, #task-reader-dialog) .task-output[data-failed] .task-output-actions button:first-child {
+  border-color: var(--error);
+  background: var(--error-tint);
+  color: var(--error);
+}
+:is(#runtime-subagent, #task-reader-dialog) .task-output[data-failed] .task-output-actions button:first-child:hover {
+  background: color-mix(in srgb, var(--error-tint), var(--error) 10%);
+}
+:is(#runtime-subagent, #task-reader-dialog) .task-output-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s2);
+  max-block-size: none;
+  overflow: visible;
+  padding: 0;
+  list-style: none;
+}
+:is(#runtime-subagent, #task-reader-dialog) .task-output-row {
+  display: grid;
+  gap: var(--s1);
+  min-inline-size: 0;
+  padding: var(--s3);
+  border: var(--stroke) solid var(--line);
+  border-inline-start: var(--focus) solid var(--edge);
+  border-radius: var(--r2);
+  background: var(--field-surface);
+}
+:is(#runtime-subagent, #task-reader-dialog) .task-output-row .prose p { white-space: normal; }
+:is(#runtime-subagent, #task-reader-dialog) .task-output-row[data-kind="final"] {
+  border-color: color-mix(in srgb, var(--accent), transparent 60%);
+  border-inline-start-color: var(--accent);
+  background: color-mix(in srgb, var(--surface), var(--accent-tint) 70%);
+}
+:is(#runtime-subagent, #task-reader-dialog) .task-output-row[data-kind="tool"] {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 var(--s2);
+  justify-self: start;
+  max-inline-size: 100%;
+  padding: var(--s1) var(--s3);
+  border: var(--stroke) solid var(--line);
+  border-inline-start: var(--focus) solid var(--edge);
+  border-radius: var(--r1);
+  background: var(--tool-surface);
+  font-size: var(--small);
+}
+:is(#runtime-subagent, #task-reader-dialog) .task-output-row[data-tool-failed] {
+  border-color: color-mix(in srgb, var(--error), transparent 55%);
+  border-inline-start-color: var(--error);
+  background: var(--error-tint);
+}
+:is(#runtime-subagent, #task-reader-dialog) .task-output-row .metric-label { color: var(--muted); }
+:is(#runtime-subagent, #task-reader-dialog) .task-output-row[data-kind="final"] .metric-label { color: var(--accent); }
+:is(#runtime-subagent, #task-reader-dialog) .task-output-tool-state { color: var(--error); font-weight: 650; }
+
+.task-reading-entries { flex-wrap: wrap; }
+.task-reader-window {
+  --task-reader-width: 72rem;
+  --task-reader-gutter: var(--s6);
+  /* Keep the desktop toolbar and composer reachable behind the non-modal reader. */
+  --task-reader-start: max(calc(var(--control) + var(--s5)), env(safe-area-inset-top));
+  --task-reader-end: max(calc(var(--touch) + var(--s6)), 14dvh);
+  position: fixed;
+  z-index: 9;
+  inset: var(--task-reader-start) 0 auto;
+  inline-size: min(var(--task-reader-width), calc(100% - 2 * var(--task-reader-gutter)));
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0 auto;
+  padding: 0;
+  overflow: hidden;
+  border: var(--stroke) solid var(--edge);
+  border-radius: var(--r3);
+  background: var(--page);
+  box-shadow: var(--shadow);
+}
+.task-reader-window::backdrop { background: var(--scrim); }
+.task-reader-frame {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  block-size: calc(100dvh - var(--task-reader-start) - var(--task-reader-end));
+}
+.task-reader-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--task-reader-gutter);
+  padding-inline-start: max(var(--task-reader-gutter), calc((100% - var(--measure)) / 2));
+  border-block-end: var(--stroke) solid var(--line);
+  --brand-ink: var(--ink);
+  background: var(--surface);
+  color: var(--ink);
+}
+.task-reader-identity { min-inline-size: 0; }
+.task-reader-identity h2 {
+  font-size: var(--h2);
+  overflow-wrap: anywhere;
+}
+.task-reader-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s1) var(--s2);
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.task-reader-facts > :not([hidden]) { min-inline-size: 0; }
+#task-reader-state {
+  padding: 0 var(--s2);
+  border-radius: var(--pill);
+  background: var(--material-tint);
+  color: var(--accent);
+  font-weight: 650;
+}
+#task-reader-state:not([hidden]) + #task-reader-model:not([hidden]) {
+  padding-inline-start: var(--s2);
+  border-inline-start: var(--stroke) solid color-mix(in srgb, var(--brand-ink), transparent 68%);
+}
+#task-reader-close {
+  border-color: var(--material-line);
+  background: var(--inset);
+  color: var(--brand-ink);
+}
+#task-reader-close:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brand-ink), transparent 78%);
+  color: var(--brand-ink);
+}
+.task-reader-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: calc(var(--touch) + var(--s2)) var(--s2);
+  padding-inline: var(--task-reader-gutter);
+}
+#task-reader-content {
+  max-inline-size: var(--measure);
+  min-inline-size: 0;
+  margin-inline: auto;
+}
+#task-reader-dialog .task-output { border: 0; padding-block: var(--s3) var(--s4); }
+#task-reader-dialog .task-output:not([data-failed]) .task-output-actions {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  padding-block: var(--s2);
+  border-block-end: var(--stroke) solid var(--line);
+  background: var(--page);
+}
+#task-reader-dialog :is(.task-output-actions button, .markdown-copy, #task-reader-close) { min-block-size: var(--touch); }
+@media (width <= 1000px) {
+  .task-reader-window {
+    --task-reader-gutter: var(--s2);
+    --task-reader-start: max(var(--s1), env(safe-area-inset-top));
+    --task-reader-end: max(var(--s1), env(safe-area-inset-bottom));
+    border-radius: var(--r2);
+  }
+  .task-reader-identity h2 { font-size: var(--h3); }
+}
+@media (height <= 36rem) {
+  .task-reader-header { padding-block: var(--s1); }
+  #task-reader-dialog .task-output { padding-block-start: var(--s2); }
+}
+
+@media (width <= 760px) and (height <= 36rem) {
+  #runtime-subagent .task-run[open] > summary { padding-block: var(--s1) var(--s2); }
+  #runtime-subagent .task-run[open] > .fold-body { gap: var(--s1); padding: var(--s2); }
+}
+
+/* Local motion: every effect below is paint-only, so opening a run, paging and
+   retrying never move a box the reader has already measured. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :is(#runtime-subagent, #task-reader-dialog) .task-output { animation: journal-payload-land calc(260ms * var(--motion-rate)) var(--ease-out) both; }
+  :is(#runtime-subagent, #task-reader-dialog) .task-output::before { animation: journal-payload-rule calc(460ms * var(--motion-rate)) var(--ease-emphasized) both; }
+  :is(#runtime-subagent, #task-reader-dialog) .task-output-row:nth-child(-n+4) { animation: journal-row-land calc(300ms * var(--motion-rate)) var(--ease-out) both; }
+  :is(#runtime-subagent, #task-reader-dialog) .task-output-row:nth-child(2) { animation-delay: calc(44ms * var(--motion-rate)); }
+  :is(#runtime-subagent, #task-reader-dialog) .task-output-row:nth-child(3) { animation-delay: calc(88ms * var(--motion-rate)); }
+  :is(#runtime-subagent, #task-reader-dialog) .task-output-row:nth-child(4) { animation-delay: calc(132ms * var(--motion-rate)); }
+  #runtime-subagent .task-run > summary .execution-state[data-state="running"]::before {
+    animation: journal-live calc(1500ms * var(--motion-rate)) var(--ease-out) infinite;
+  }
+  #runtime-subagent .task-run[open] > summary::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    block-size: var(--focus);
+    pointer-events: none;
+    opacity: 0;
+    background: linear-gradient(90deg, transparent, var(--fx-light) 49%, transparent);
+    transform-origin: left center;
+    animation: journal-sweep var(--hud-sweep);
+  }
+  #task-reader-dialog[open]:not([data-keyboard-open]) .task-reader-identity {
+    animation: journal-identity-land var(--motion-row) both;
+  }
+  #runtime-subagent .task-run:has(.execution-state[data-state="running"]) > summary,
+  #runtime-subagent .task-run[data-task-arrival] > summary,
+  #task-reader-dialog .task-reader-header { position: relative; isolation: isolate; }
+  #runtime-subagent .task-run:has(.execution-state[data-state="running"]) > summary .execution-heading::after,
+  #task-reader-dialog[data-task-state="running"] .task-reader-header::after,
+  #runtime-subagent .task-run[data-task-arrival] > summary::after,
+  #task-reader-dialog[data-task-arrival] .task-reader-header::after {
+    content: "";
+    position: absolute;
+    inset: auto var(--s3) 0 auto;
+    inline-size: min(34%, 12rem);
+    block-size: var(--focus);
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    background: linear-gradient(90deg, transparent, currentColor 72%, transparent);
+    color: var(--accent);
+    mask-image: none;
+    transform-origin: right center;
+    animation: journal-run-wave calc(2200ms * var(--motion-rate)) var(--ease-out) infinite;
+  }
+  :is(#runtime-subagent .task-run[data-task-arrival="done"] > summary, #task-reader-dialog[data-task-arrival="done"] .task-reader-header)::after {
+    color: var(--success);
+    animation: journal-receipt-wave calc(620ms * var(--motion-rate)) var(--ease-out) both;
+  }
+  :is(#runtime-subagent .task-run[data-task-arrival="failed"] > summary, #task-reader-dialog[data-task-arrival="failed"] .task-reader-header)::after {
+    color: var(--error);
+    animation: journal-refusal-wave calc(680ms * var(--motion-rate)) var(--ease-out) both;
+  }
+  @keyframes journal-run-wave {
+    from { transform: scaleX(.27); opacity: .02; }
+    28% { opacity: var(--fx-peak); }
+    to { transform: scaleX(1); opacity: 0; }
+  }
+  @keyframes journal-receipt-wave {
+    from { transform: scaleX(.24); opacity: .42; }
+    to { transform: scaleX(1); opacity: 0; }
+  }
+  @keyframes journal-refusal-wave {
+    from { transform: scaleX(.85); opacity: .46; }
+    to { transform: scaleX(1); opacity: 0; }
+  }
+  @keyframes journal-payload-land { from { opacity: 0; } }
+  @keyframes journal-payload-rule {
+    from { transform: scaleX(0); opacity: 0; }
+    40% { opacity: 1; }
+    to { transform: scaleX(1); opacity: 1; }
+  }
+  @keyframes journal-row-land { from { opacity: 0; } }
+  @keyframes journal-live {
+    from { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor, transparent 30%); }
+    to { box-shadow: 0 0 0 var(--s2) transparent; }
+  }
+  @keyframes journal-sweep {
+    from { transform: scaleX(.12); opacity: .35; }
+    29% { opacity: .72; }
+    to { transform: scaleX(1); opacity: 0; }
+  }
+  @keyframes journal-identity-land {
+    from { opacity: 0; transform: translateY(var(--s1)); }
+  }
+}
+
+@media (forced-colors: active) {
+  #runtime-subagent .task-run { border-inline-start-color: CanvasText; }
+  #runtime-subagent .task-run > summary:focus-visible { outline-color: Highlight; }
+  #runtime-subagent .task-run > summary .execution-state[data-state="running"]::before {
+    forced-color-adjust: none;
+    color: CanvasText;
+  }
+  #runtime-subagent .task-run[open] > summary::after { display: none; }
+  :is(#runtime-subagent, #task-reader-dialog) .task-output::before { display: none; }
+  :is(#runtime-subagent, #task-reader-dialog) .task-output[data-failed] .task-output-actions button:first-child { border-color: ButtonText; }
+}

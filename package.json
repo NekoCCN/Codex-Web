@@ -1,0 +1,36 @@
+{
+  "name": "codex-web",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "bun": ">=1.3.0"
+  },
+  "scripts": {
+    "build": "bun build src/web/app.ts src/web/link-page.ts --target browser --outdir dist --minify && bun scripts/build-link-runtime.ts",
+    "start": "bun run build && bun src/main.ts",
+    "serve": "bun src/main.ts",
+    "release:pack": "bun run build && bun build src/main.ts --target bun --packages=bundle --outfile dist/server.js && bun scripts/pack-release.ts",
+    "npm:pack": "bun run release:pack && bun --no-env-file scripts/pack-npm.ts",
+    "check": "tsc --noEmit",
+    "test": "bun run build && bun test --timeout 45000",
+    "verify:native": "bun run build && bun test --timeout 45000 test/provider test/codex-http.test.ts test/workbench-native-ui.test.ts"
+  },
+  "dependencies": {
+    "@mdit/plugin-footnote": "1.3.0",
+    "@mdit/plugin-tasklist": "1.3.1",
+    "@mdit/plugin-tex": "1.3.0",
+    "highlight.js": "11.12.0",
+    "katex": "0.19.1",
+    "markdown-it": "15.0.3",
+    "zod": "^4.1.13"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "acorn": "^8.15.0",
+    "periscopic": "^4.0.2",
+    "typescript": "^5.9.3",
+    "vite": "8.4.3"
+  }
+}

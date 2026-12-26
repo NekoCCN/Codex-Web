@@ -1,0 +1,68 @@
+.context-controls { gap: 0; }
+.context-controls h3 { font-size: var(--h4); }
+.context-usage { gap: var(--s1); padding-block: var(--s1) var(--s2); --usage-tone: var(--accent); }
+.context-usage[data-tone="threshold"] { --usage-tone: var(--warning); }
+.context-usage[data-tone="full"] { --usage-tone: var(--error); }
+.context-usage-state, .context-percent { color: var(--usage-tone); font-weight: 650; }
+.context-usage[data-tone="unknown"] .context-percent { color: var(--muted); }
+.context-usage-readings { flex-wrap: wrap; gap: var(--s1) var(--s2); }
+.context-gauge {
+  display: block;
+  inline-size: 100%;
+  block-size: var(--s2);
+  border: var(--stroke) solid var(--edge);
+  background: var(--inset);
+  border-radius: var(--pill);
+  overflow: hidden;
+}
+.context-gauge > rect { fill: var(--usage-tone); }
+.context-gauge line { stroke: var(--ink); stroke-width: var(--focus); }
+.context-gauge line[hidden], .context-usage[data-tone="unknown"] .context-gauge,
+.context-legend:empty { display: none; }
+.context-legend { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); }
+.context-legend > :first-child { flex-basis: 100%; }
+.context-compaction { border-block-start: var(--stroke) solid var(--line); }
+.context-controls summary {
+  min-block-size: var(--touch);
+  align-content: center;
+  cursor: pointer;
+  font-weight: 650;
+}
+.context-compaction-state { float: inline-end; margin-inline-start: var(--s2); }
+.context-controls .fold-body { padding: 0 0 var(--s2); }
+.context-legend [data-context-tone]::before {
+  content: "";
+  display: inline-block;
+  inline-size: var(--s2);
+  block-size: var(--s2);
+  margin-inline-end: var(--s2);
+  border-radius: var(--pill);
+  background: var(--context-tone);
+}
+.context-composition-bar rect { fill: var(--context-tone); }
+.context-controls [data-context-tone="system"] { --context-tone: var(--muted); }
+.context-controls [data-context-tone="user"] { --context-tone: var(--accent); }
+.context-controls [data-context-tone="assistant"] { --context-tone: var(--success); }
+.context-controls [data-context-tone="tool"] { --context-tone: var(--warning); }
+.context-controls [data-context-tone="summary"] { --context-tone: var(--error); }
+.context-controls [data-context-tone="other"] { --context-tone: var(--edge); }
+.context-candidate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 6rem);
+  align-items: end;
+  gap: var(--s2);
+}
+.context-candidate input { inline-size: 100%; min-inline-size: 0; }
+.context-candidate input[type="number"] { background: var(--field-surface); }
+.context-candidate .context-slider { accent-color: var(--accent-bg); padding: 0; margin: 0; }
+.context-slider-limits { min-inline-size: 0; }
+.context-actions { display: flex; flex-wrap: wrap; gap: var(--s1); }
+.context-controls .button { min-inline-size: var(--touch); padding-inline: var(--s2); overflow-wrap: anywhere; }
+.context-status:empty { display: none; }
+.context-compaction form > button { justify-self: start; }
+.context-controls :is(input, button) { min-block-size: var(--touch); }
+
+@media (forced-colors: active) {
+  .context-gauge rect, .context-composition-bar rect { fill: Highlight; }
+  .context-gauge line { stroke: CanvasText; }
+}

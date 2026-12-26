@@ -1,0 +1,170 @@
+import { tr, uiLocale } from "./locale.ts";
+import { panelCommands, type PanelCommand, terminalCommandGroups, terminalOnlyCommands } from "../command-ownership.ts";
+
+export type BuiltinCommandName = BuiltinCommand["name"];
+
+export type BuiltinEntry = {
+  readonly name: BuiltinCommandName;
+  /** Canonical invocation shown in the existing command picker. */
+  readonly invocation: `/${BuiltinCommandName}`;
+  readonly label: string;
+  readonly description: string;
+};
+
+const MAX_RENAME = 120;
+const renameLimit = MAX_RENAME.toLocaleString(uiLocale);
+
+/** 与解析器配套的候选列表。 */
+export const BUILTIN_COMMANDS: readonly BuiltinEntry[] = [
+  { name: "new", invocation: "/new", label: tr("新会话", "New session"), description: tr("开始新会话。", "Start a session.") },
+  { name: "resume", invocation: "/resume", label: tr("继续会话", "Resume session"), description: tr("选择历史会话继续。", "Resume a past session.") },
+  { name: "sessions", invocation: "/sessions", label: tr("会话列表", "Session list"), description: tr("列出历史会话并继续其中一个。", "Browse and resume past sessions.") },
+  { name: "rename", invocation: "/rename", label: tr("重命名", "Rename"), description: tr(`重命名当前会话（名称可选，最长 ${renameLimit} 字）。`,
+    `Rename the current session. The name is optional and can be up to ${renameLimit} characters.`) },
+  { name: "name", invocation: "/name", label: tr("重命名（别名）", "Rename (alias)"), description: tr("与 /rename 相同：设置会话显示名。", "Alias for /rename. Set the session's display name.") },
+  { name: "session", invocation: "/session", label: tr("会话信息", "Session info"), description: tr("查看会话信息与统计。", "View session details and statistics.") },
+  { name: "tree", invocation: "/tree", label: tr("会话树", "Session tree"), description: tr("查看会话树，从选定的用户回合创建分支。", "Browse session branches and resume from any point.") },
+  { name: "todo", invocation: "/todo", label: tr("本会话待办", "Session Todo"), description: tr("查看当前分支的待办。", "View the Todo list for the current branch.") },
+  { name: "rules", invocation: "/rules", label: tr("项目规则", "Project rules"), description: tr("只读查看本会话工作目录中的 AGENTS.md。", "Read AGENTS.md in this session’s working directory.") },
+  { name: "tasks", invocation: "/tasks", label: tr("本会话任务", "Session tasks"), description: tr("查看当前会话的原生子代理任务。", "View native subagent tasks for this session.") },
+  { name: "help", invocation: "/help", label: tr("命令帮助", "Command help"), description: tr("查看 Web 命令和快捷键。", "View Web commands and shortcuts.") },
+  { name: "hotkeys", invocation: "/hotkeys", label: tr("快捷键", "Keyboard shortcuts"), description: tr("查看此工作台的键盘操作。", "View keyboard shortcuts for the workbench.") },
+  { name: "fork", invocation: "/fork", label: tr("分支", "Fork"), description: tr("从所选用户消息之前创建分支。", "Branch before a selected user message.") },
+  { name: "clone", invocation: "/clone", label: tr("副本", "Clone"), description: tr("复制当前会话并切换到副本。", "Copy the current session and switch to the copy.") },
+  { name: "compact", invocation: "/compact", label: tr("压缩上下文", "Compact context"), description: tr("由 Codex 压缩本次会话。", "Compact this thread in Codex.") },
+  { name: "settings", invocation: "/settings", label: tr("会话设置", "Session settings"),
+    description: tr("打开会话设置。", "Open session settings.") },
+  { name: "setting", invocation: "/setting", label: tr("会话设置（别名）", "Session settings (alias)"),
+    description: tr("与 /settings 相同。", "Alias for /settings.") },
+  { name: "model", invocation: "/model", label: tr("模型", "Model"), description: tr("切换本会话模型。", "Change the model for this session only.") },
+  { name: "thinking", invocation: "/thinking", label: tr("思考档位", "Thinking level"), description: tr("设置思考档位。", "Set the thinking level.") },
+  { name: "reasoning", invocation: "/reasoning", label: tr("推理状态", "Reasoning status"), description: tr("查看当前模型的推理状态。", "Show the current model's reasoning status.") },
+  { name: "efforts", invocation: "/efforts", label: tr("原生推理档位", "Native reasoning levels"), description: tr("查看当前档和可用档位。", "Show the current and available levels.") },
+  { name: "fast", invocation: "/fast", label: tr("极速模式", "Fast mode"), description: tr("切换极速模式（开、关或不带参数切换；只影响当前模型）。", "Set fast mode to on or off, or omit the argument to toggle it. Applies only to the current model.") },
+  ...panelCommands.map(([name, , zh, en]): BuiltinEntry => ({
+    name, invocation: `/${name}`, label: tr(zh, en), description: tr(`打开${zh}。操作需在页面内确认。`, `Open ${en}. Choose an action in the panel.`),
+  })),
+  { name: "copy", invocation: "/copy", label: tr("复制", "Copy"), description: tr("复制上一条助手消息。", "Copy the last assistant message.") },
+] as const;
+export const BUILTIN_COMMAND_NAMES: readonly BuiltinCommandName[] = BUILTIN_COMMANDS.map(entry => entry.name);
+
+type TuiOnlyName = (typeof terminalOnlyCommands)[number];
+
+const terminalReasons = {
+  settings: tr("需要原生配置或重载。", "Requires Native configuration or reload."),
+  terminal: tr("依赖原生终端界面或命令上下文。", "Needs the native terminal UI or command context."),
+} satisfies Record<keyof typeof terminalCommandGroups, string>;
+
+export function terminalCommandReason(name: TuiOnlyName | "reasoning" | "efforts"): string {
+  if (name === "reasoning" || name === "efforts") return terminalReasons.settings;
+  for (const [group, commands] of Object.entries(terminalCommandGroups)) {
+    if ((commands as readonly TuiOnlyName[]).includes(name)) return terminalReasons[group as keyof typeof terminalReasons];
+  }
+  return terminalReasons.terminal;
+}
+
+export type BuiltinCommand =
+  | { readonly name: PanelCommand | "new" | "resume" | "sessions" | "session" | "tree" | "todo" | "rules" | "tasks"
+      | "help" | "hotkeys" | "reasoning" | "efforts" | "fork" | "clone" | "copy" | "settings" | "setting" }
+  | { readonly name: "rename"; readonly value?: string }
+  | { readonly name: "name"; readonly value?: string }
+  | { readonly name: "compact"; readonly instructions?: string }
+  | { readonly name: "model"; readonly reference?: string }
+  | { readonly name: "thinking"; readonly level?: string }
+  | { readonly name: "fast"; readonly mode?: "on" | "off" };
+
+export type BuiltinParseResult =
+  /** 普通输入：保持原样，走原有路径。 */
+  | { readonly kind: "plain" }
+  /** 认出但写坏：用 message 拒绝，不转发。 */
+  | { readonly kind: "malformed"; readonly message: string }
+  /** 受支持的内置命令：参数已校验。 */
+  | { readonly kind: "builtin"; readonly command: BuiltinCommand }
+  /** 已知但浏览器不支持：按 name 提示，不转发。 */
+  | { readonly kind: "tui-only"; readonly name: TuiOnlyName | "reasoning" | "efforts" };
+
+export function opensReadOnlyView(text: string): boolean {
+  const parsed = parseBuiltinInput(text);
+  return parsed.kind === "builtin" &&
+    [...panelCommands.map(([name]) => name), "session", "tree", "todo", "rules", "tasks", "help", "hotkeys", "reasoning", "efforts", "settings", "setting"].includes(parsed.command.name);
+}
+
+const HEAD_PATTERN = /^\/[A-Za-z][A-Za-z0-9_-]*/;
+const HAS_CONTROL = /[\0-\b\v\f\x0e-\x1f\x7f]/;
+const MODEL_REFERENCE = /^[A-Za-z0-9_./:@+-]+$/;
+const singleLineCommand = tr("命令只能是单行文本，不能包含换行或控制字符。", "Commands must be single-line without control characters.");
+
+const malformed = (message: string): BuiltinParseResult => ({ kind: "malformed", message });
+
+// Like native TUI input, explicit built-ins precede registry fallback.
+export function parseBuiltinInput(text: string): BuiltinParseResult {
+  const head = HEAD_PATTERN.exec(text)?.[0];
+  if (head === undefined) return { kind: "plain" };
+  const rest = text.slice(head.length);
+  const token = head.slice(1);
+  const name = BUILTIN_COMMAND_NAMES.find(candidate => candidate === token);
+  const tuiOnly = terminalOnlyCommands.find(candidate => candidate === token);
+  if (name === undefined && tuiOnly === undefined) return { kind: "plain" };
+  if (rest !== "" && !/^[ \t\r\n]/.test(rest)) {
+    return HAS_CONTROL.test(rest[0])
+      ? malformed(singleLineCommand)
+      : { kind: "plain" };
+  }
+  if (HAS_CONTROL.test(text) || text.includes("\r") || text.includes("\n")) {
+    return malformed(singleLineCommand);
+  }
+  if (tuiOnly !== undefined) return { kind: "tui-only", name: tuiOnly };
+  const args = rest.trim();
+  const panel = panelCommands.find(([command]) => name === command);
+  if (panel) return args === "" ? { kind: "builtin", command: { name: panel[0] } }
+    : malformed(tr("请在页面中填写参数。", "Use the form to supply options."));
+  switch (name) {
+    case "new":
+    case "resume":
+    case "sessions":
+    case "session":
+    case "tree":
+    case "todo":
+    case "rules":
+    case "tasks":
+    case "help":
+    case "hotkeys":
+    case "fork":
+    case "clone":
+    case "copy":
+    case "settings":
+    case "setting":
+      if (args !== "") return malformed(tr(`“/${name}”不带参数。`, `/${name} does not take arguments.`));
+      return { kind: "builtin", command: { name } };
+    case "reasoning":
+    case "efforts":
+      return args === "" ? { kind: "builtin", command: { name } } : { kind: "tui-only", name };
+    case "rename":
+    case "name":
+      if (args.length > MAX_RENAME) return malformed(tr(`会话名称不能超过 ${renameLimit} 字。`, `Session names can be up to ${renameLimit} characters.`));
+      return { kind: "builtin", command: { name, ...(args === "" ? {} : { value: args }) } };
+    case "compact":
+      return args === "" ? { kind: "builtin", command: { name: "compact" } }
+        : malformed(tr("Codex 自动选择保留内容，请使用 /compact。", "Codex selects what to retain. Use /compact without arguments."));
+    case "model":
+      if (args === "") return { kind: "builtin", command: { name: "model" } };
+      if (/(^|\s)--\S/.test(args)) {
+        return malformed(tr("Web 只接受精确模型引用，不支持 --default 等持久化参数。", "The web app accepts exact model references only. Persistent flags such as --default are not supported."));
+      }
+      if (!MODEL_REFERENCE.test(args)) return malformed(tr("模型引用只能是单个精确引用（如 provider/model）。", "Enter one exact model reference, such as provider/model."));
+      return { kind: "builtin", command: { name: "model", reference: args } };
+    case "thinking":
+      if (args === "") return { kind: "builtin", command: { name: "thinking" } };
+      if (!/^[^\s]+$/.test(args)) return malformed(tr("请输入单个思考档位，例如 high。", "Enter a single thinking level, such as high."));
+      return { kind: "builtin", command: { name: "thinking", level: args.toLowerCase() } };
+    case "fast": {
+      if (args === "") return { kind: "builtin", command: { name: "fast" } };
+      const mode = args.toLowerCase();
+      return mode === "on" || mode === "off"
+        ? { kind: "builtin", command: { name, mode } }
+        : malformed(tr("“/fast”只接受 on、off 或无参数（切换）。", "Use /fast on, /fast off, or /fast to toggle."));
+    }
+    default:
+      return { kind: "plain" };
+  }
+}

@@ -1,0 +1,83 @@
+# Codex Web
+
+在浏览器里使用本机 Codex CLI。工作台沿用 [OmO Web](https://github.com/NekoCCN/OmO-Web) 的会话栏、对话区和运行详情，通过 [Codex App Server](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md) 连接 Codex。可独立运行，无需安装 OmO。
+
+[快速启动](#快速启动) · [功能入口](#功能入口) · [安装包与访问设置](packaging/npm/README.md) · [终端共享](docs/codex-terminal.md) · [测试](#开发与验证)
+
+![Codex Web 桌面版，展示会话列表、代码对话与工作区设置](docs/screenshots/workbench.png)
+
+## 快速启动
+
+准备 [Bun](https://bun.com/docs/installation) 1.3 以上和 [Codex CLI](https://developers.openai.com/codex/cli/)。本项目在 Linux、Bun 1.4.5 和 Codex CLI 0.180.0 下验证。在本仓库根目录运行以下命令。
+
+```sh
+codex --version
+bun install --frozen-lockfile
+bun run start
+```
+
+打开 [http://127.0.0.1:4318](http://127.0.0.1:4318)，点左下角的「Codex 账号」检查登录，再选目录、新建会话。首次启动会编译前端，之后可用 `bun run serve` 复用构建。修改前端代码后重新执行 `bun run build`。
+
+默认工作目录是启动目录。要操作其他项目，可在启动时指定已有的绝对路径。Linux 和 macOS 的多个路径之间用 `:`，Windows 用 `;`。
+
+```sh
+CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run start
+```
+
+## 功能入口
+
+| 位置 | 可执行的操作 |
+| --- | --- |
+| 侧栏底部的 **Codex 账号** | 查看脱敏登录状态、套餐、额度窗口、余额和用量。使用 ChatGPT 浏览器或设备码登录，取消登录、退出或切换当前账号下的工作区 |
+| 详情 → **工作区** | 设置文件权限、命令审批、回复风格、思考摘要和记忆。发起审查、管理目标和输入队列，查看后台终端与本轮差异 |
+| 详情 → **工作区 → 导出对话** | 用 `/export` 下载当前分支的 Markdown 正文，移除工具、思考和附件内容。正文可能包含项目说明，分享前请检查 |
+| 详情 → **扩展** | 从技能、命令和扩展中选择操作。查看 MCP 服务、工具和资源，在原生线程支持时启停该会话的插件 |
+| 侧栏 → **会话管理** | 按项目查看原生历史、搜索对话正文、预览记录，批量归档或恢复。归档保留原生历史 |
+| 侧栏 → **实时** | 接入共享的 Codex App Server，连接正在运行的线程并接收输出。见[终端、账号、插件和待办](docs/codex-terminal.md) |
+| 对话区和输入框 | 查看流式回复、工具结果和审批，选择模型、思考档位和模式，发送、转向、排队或停止。用 `@` 引用文件，回形针上传附件，`/` 查找命令 |
+| 详情 → **子代理** | 创建子任务、查看输出、追加指令或中止。可选配外部 ACP 代理 |
+| 详情 → **待办** | 查看会话实际报告的任务、状态和历史 |
+| 输入框 → **提示词库** | 编辑并启用项目说明，按需插入草稿，或在首轮、压缩后及每次普通输入时附加 |
+| 输入框下方与 **概览** | 查看上下文、缓存和用量，预览或设置模型压缩阈值。统计内容取决于模型与 CLI 的回执 |
+| 会话标题栏 | 新建分支、复制会话、重命名、归档，或在可用时交回本机 CLI |
+
+<details>
+<summary>手机深色界面与交互式内容示例</summary>
+
+<img src="docs/screenshots/mobile.png" width="320" alt="手机端的Codex 账号界面">
+
+截图使用隔离的测试配置、真实 Codex CLI 和本机模拟模型响应。工作台支持文件交付、[交互表单](docs/genui-examples.json)、[关系图](docs/genui-relations.json) 和[练习](docs/genui-practice.json)。受保护的实例还可打开本机开发服务预览。
+
+</details>
+
+## 配置与限制
+
+- 默认启动独立的 `codex app-server`。需要和 TUI 共享运行中会话时，在本机使用[受保护的 Unix 套接字](docs/codex-terminal.md)。独立运行的其他终端无法实时接入。
+- 登录、退出、工作区切换和会话插件开关要求本机直连独立服务。账号切换受 [Codex 0.180.0 工作区接口](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/account_processor/workspace_switching.rs) 限制。不同账号请先退出再登录。新配置也会影响使用同一 `CODEX_HOME` 的 CLI。
+- 额度和套餐以原生服务实际返回为准。API 密钥继续交给本机 CLI 配置。`/account`、`/review`、`/goal`、`/permissions`、`/diff`、`/mcp`、`/plugins` 可直接打开对应界面。
+- 工作台状态默认保存在 `~/.codex-web`，可通过 `CODEX_WEB_DATA` 改写。CLI 的配置和历史优先取 `CODEX_WEB_CLI_AGENT_DIR`，随后为 `CODEX_HOME`，最后为 `~/.codex`。工作台访问密码与模型账号分别管理。
+- 默认只监听本机。获准访问的人可以操作工作目录并调用本机工具。远程访问前请配置[密码和 HTTPS](packaging/npm/README.md#访问保护)。不要把未受保护的服务直接暴露到网络。
+
+### 可选的外部代理
+
+未配置 ACP 时可使用本机子任务。只在信任相应程序时，将 `CODEX_WEB_ACP_MANIFEST` 设为私有 JSON 文件的绝对路径，使用实际程序路径及其 ACP 启动参数。
+
+```json
+{ "version": 1, "roles": { "external-demo": { "command": "/absolute/path/to/agent", "args": ["--acp"] } } }
+```
+
+清单指定可在本机执行的程序。在工作台里选择已配置的后端、角色、模型和临时覆盖项。子任务会独立消耗模型额度。
+
+## 开发与验证
+
+```sh
+bun run check
+bun run verify:native
+bun run test
+bun run npm:pack
+```
+
+- `check` 运行 TypeScript 检查。`verify:native` 检查 CLI、HTTP 和浏览器集成。`test` 先构建前端，再运行全套测试。真实 CLI、浏览器和特定操作系统的用例需要相应环境。见[验证说明](docs/VERIFY.md)。
+- `npm:pack` 在 `dist/` 和 `dist/npm/` 输出可独立运行的归档、离线安装包和 SHA-256 校验文件。命令不会发布到 npm。安装后可运行 `codex-web tui`。
+
+设计和交互约定见 [DESIGN.md](DESIGN.md)。本项目基于 OmO Web 的 MIT 许可代码，保留原作者声明，见 [LICENSE](LICENSE)。

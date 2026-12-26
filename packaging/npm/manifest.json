@@ -1,0 +1,38 @@
+{
+  "name": "codex-web",
+  "private": true,
+  "license": "MIT",
+  "description": "Local browser workbench for Codex",
+  "type": "module",
+  "bin": {
+    "codex-web": "bin/codex-web.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "homepage": "https://github.com/NekoCCN/Codex-Web#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NekoCCN/Codex-Web.git"
+  },
+  "bugs": {
+    "url": "https://github.com/NekoCCN/Codex-Web/issues"
+  },
+  "keywords": [
+    "codex",
+    "bun",
+    "local-first",
+    "workbench"
+  ],
+  "files": [
+    "bin/*.js",
+    "bin/service-windows.wsf",
+    "dist/app.js",
+    "dist/link-page.js",
+    "dist/server.js",
+    "dist/link-runtime.js",
+    "native/web-genui*.mjs",
+    "native/web-send-file.mjs",
+    "public"
+  ]
+}
