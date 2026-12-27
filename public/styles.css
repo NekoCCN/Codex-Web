@@ -185,7 +185,7 @@
   --ink: #edf4f9; --muted: #bacad7; --edge: #95aabb;
   --accent: #abd3e8; --accent-bg: #a4cce1; --accent-on: #203340;
 }
-:root:is([data-palette="sakura"], [data-palette="teal"], [data-palette="lavender"], [data-palette="glacier"]) {
+:root:is([data-palette="sakura"], [data-palette="teal"], [data-palette="lavender"], [data-palette="glacier"], [data-palette="pi"]) {
   --page: var(--palette-page);
   --surface: var(--palette-surface);
   --rail: color-mix(in srgb, var(--page), var(--palette-wash) 10%);

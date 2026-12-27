@@ -9,15 +9,15 @@ import type { Resource } from "./peer-files.ts";
 const id = z.string().regex(/^[a-f0-9]{64}$/u);
 export const pluginInput = z.discriminatedUnion("action", [
   z.strictObject({ sessionId: sessionKey, action: z.literal("list"), search: z.string().trim().max(120).default(""),
-    kind: z.enum(["", "skill", "prompt", "mcp", "native"]).default(""), offset: z.int().min(0).max(1024).default(0) }),
+    kind: z.enum(["", "skill", "prompt", "mcp", "theme", "native"]).default(""), offset: z.int().min(0).max(1024).default(0) }),
   z.strictObject({ sessionId: sessionKey, action: z.literal("preview"), id, reference: z.string().max(320).optional() }),
   z.strictObject({ sessionId: sessionKey, action: z.literal("start"), confirmed: z.literal(true),
     ids: z.array(id).min(1).max(24).refine(list => new Set(list).size === list.length) }),
 ]);
 
 const changed = () => new WebError(409, "plugin_changed", "资源已变化或不支持加载，请刷新后重新选择。");
-const expose = ({ body, url, references, ...item }: Resource) => ({
-  ...item, url, preview: !!(body || url), ...(references && { references: Object.keys(references) }),
+const expose = ({ body, url, references, palette, ...item }: Resource) => ({
+  ...item, url, preview: !!(body || url || palette), ...(references && { references: Object.keys(references) }),
 });
 
 export async function pluginBridge(env: NodeJS.ProcessEnv, input: z.infer<typeof pluginInput>, signal: AbortSignal,
@@ -39,12 +39,12 @@ export async function pluginBridge(env: NodeJS.ProcessEnv, input: z.infer<typeof
   }
   if (input.action === "preview") {
     const item = files.rows.get(input.id);
-    if (!item || (!item.body && !item.url)) throw changed();
+    if (!item || (!item.body && !item.url && !item.palette)) throw changed();
     if (input.reference !== undefined) {
       if (!item.references || !Object.hasOwn(item.references, input.reference)) throw changed();
       return { text: item.references[input.reference] };
     }
-    return { item: { ...expose(item), body: item.body, url: item.url } };
+    return { item: { ...expose(item), body: item.body, url: item.url, palette: item.palette } };
   }
   const selected: Resource[] = [];
   for (const id of input.ids) {

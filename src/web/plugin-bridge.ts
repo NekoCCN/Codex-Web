@@ -2,6 +2,8 @@ import { expandTemplate } from "../plugin-template.ts";
 import { parseSession, RequestError, type Api, type Session } from "./api.ts";
 import { button, el, errorText, field, list, notice, num, object, option, str, type Wire } from "./dom.ts";
 import { tr } from "./locale.ts";
+import type { PeerPalette } from "../peer-theme.ts";
+import { palettePreview, verifiedPalette } from "./pi-palette.ts";
 
 const kinds = new Map([
   ["skill", tr("技能", "Skills")], ["prompt", tr("模板", "Templates")], ["mcp", "MCP"],
@@ -17,7 +19,8 @@ const hint = (text: string) => el("p", "small muted break", text);
 const invocation = (row: Wire) => (row.kind === "skill" ? "$" : row.kind === "prompt" ? "/" : "") + str(row.alias);
 
 export function openPluginBridge(api: Api, dialog: HTMLDialogElement, session: Session, peer: string,
-  insert: (text: string) => boolean, open: (session: Session) => void, openMcp: () => void) {
+  insert: (text: string) => boolean, open: (session: Session) => void, openMcp: () => void,
+  applyPalette: (palette: PeerPalette) => boolean) {
   if (dialog.open) return;
   const content = dialog.querySelector<HTMLElement>(".bridge-content")!;
   const generation = api.authGeneration;
@@ -30,7 +33,7 @@ export function openPluginBridge(api: Api, dialog: HTMLDialogElement, session: S
   search.setAttribute("aria-label", search.placeholder);
   const filter = el("select");
   filter.setAttribute("aria-label", tr("资源类型", "Resource type"));
-  for (const key of ["", "skill", "prompt", "mcp", "native"]) {
+  for (const key of ["", "skill", "prompt", "mcp", "theme", "native"]) {
     filter.append(option(kinds.get(key) ?? (key ? tr("原生专属", "Native only") : tr("全部类型", "All types")), key));
   }
   const query = el("form", "row bridge-filters");
@@ -42,8 +45,8 @@ export function openPluginBridge(api: Api, dialog: HTMLDialogElement, session: S
   const results = el("div", "bridge-results");
   const footer = el("footer", "row row--between");
   const main = el("div", "stack stack--tight");
-  main.append(hint(tr("只读扫描本机 " + peer + " 资源。可将正文加入草稿，或选择资源在新会话中使用。",
-    "Browse local " + peer + " resources. Add text to your draft or select resources for a new session.")), query, results, footer);
+  main.append(hint(tr("只读扫描本机 " + peer + " 资源。可添加到草稿、在新会话中加载资源，或为此浏览器选择配色。",
+    "Browse local " + peer + " resources. Add text to your draft, load resources in a new session or choose a browser palette.")), query, results, footer);
   const detail = el("div", "stack stack--tight");
   detail.hidden = true;
   content.replaceChildren(message, main, detail);
@@ -89,6 +92,32 @@ export function openPluginBridge(api: Api, dialog: HTMLDialogElement, session: S
     void run({ action: "preview", id: row.id }, data => {
       const item = object(data.item);
       const heading = el("h3", "break", str(row.name));
+      if (row.kind === "theme") {
+        const palette = verifiedPalette(item.palette);
+        if (!palette || item.id !== row.id || item.kind !== "theme") {
+          notice(message, tr("无法读取主题配色。", "Cannot read the theme colors."));
+          return;
+        }
+        const apply = button(tr("应用到此浏览器", "Apply to this browser"), () => {
+          apply.disabled = true;
+          void run({ action: "preview", id: row.id }, payload => {
+            const latest = object(payload.item);
+            const verified = verifiedPalette(latest.palette);
+            if (latest.kind !== "theme" || latest.id !== item.id || !verified || JSON.stringify(verified) !== JSON.stringify(palette)) {
+              notice(message, tr("主题已变化，请重新预览。", "Theme changed. Preview again."));
+              return;
+            }
+            notice(message, applyPalette(verified)
+              ? tr("已应用 Pi 配色。可在「外观与语言」恢复内置配色。", "Pi palette applied. Reset it in Appearance and language.")
+              : tr("浏览器无法保存，配色仅在本页生效。", "Storage unavailable. Palette applied to this page only."));
+          }).finally(() => { apply.disabled = false; });
+        }, "button--primary");
+        show(back(origin), heading, hint(str(row.from)),
+          hint(tr("这是适配 Web 明暗背景的近似配色。仅保存在此浏览器，不更改账号、终端设置或会话。",
+            "Approximate Web colors for light and dark backgrounds. Saved in this browser only. Account, terminal and session settings stay unchanged.")),
+          palettePreview(palette), apply);
+        return;
+      }
       const body = str(item.body);
       const text = el("pre", "bridge-text", body || str(item.url));
       text.tabIndex = 0;
@@ -171,6 +200,7 @@ export function openPluginBridge(api: Api, dialog: HTMLDialogElement, session: S
   count();
   function load(offset = 0) {
     const searchText = search.value.trim(), kind = filter.value;
+    actions.hidden = kind === "theme" && !selected.size;
     results.replaceChildren();
     navigation.replaceChildren();
     void run({ action: "list", offset, kind, search: searchText }, data => {
@@ -201,7 +231,10 @@ export function openPluginBridge(api: Api, dialog: HTMLDialogElement, session: S
         const name = el("div", "stack stack--tight");
         const title = el("div", "row");
         title.append(el("span", "bridge-kind", kinds.get(str(row.kind))), el("strong", "break", str(row.name)));
-        name.append(title, hint([row.from, row.alias ? invocation(row) : reasons.get(str(row.reason))].filter(Boolean).join(" · ")));
+        const availability = row.kind === "theme"
+          ? (row.preview ? tr("浏览器配色", "Browser palette") : tr("无法转换此主题", "Unsupported theme"))
+          : row.alias ? invocation(row) : reasons.get(str(row.reason));
+        name.append(title, hint([row.from, availability].filter(Boolean).join(" · ")));
         if (row.description) name.append(hint(str(row.description)));
         if (row.local) {
           name.append(hint(row.local === "disabled" ? tr("本机同名服务已停用", "Local namesake disabled")
@@ -210,8 +243,8 @@ export function openPluginBridge(api: Api, dialog: HTMLDialogElement, session: S
         }
         const refs = list(row.references).length;
         if (refs) name.append(hint(tr("附带说明文件", "Reference files") + " · " + refs));
-        label.append(check, name);
-        line.append(label);
+        if (row.kind === "theme") line.append(name);
+        else { label.append(check, name); line.append(label); }
         if (row.preview) {
           const view = button(tr("预览", "Preview"), () => preview(row, view));
           view.setAttribute("aria-label", view.textContent + " " + str(row.name));

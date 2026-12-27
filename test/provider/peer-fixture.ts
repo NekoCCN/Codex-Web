@@ -1,5 +1,15 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { requiredThemeRoles } from "../../src/peer-theme.ts";
+
+export function theme(accent: string | number = "#0Af") {
+  return {
+    name: "Private display name", $schema: "https://invalid.test/NEVER_FETCH",
+    vars: { alias: "primary", primary: accent, private: "#123abc" },
+    colors: { ...Object.fromEntries(requiredThemeRoles.map(key => [key, ""])), accent: "alias", selectedBg: 39 },
+    export: { pageBg: "#345" },
+  };
+}
 
 export const prefix = "pi";
 export async function file(path: string, body: string) {

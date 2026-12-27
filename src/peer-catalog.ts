@@ -62,11 +62,12 @@ async function resources(files: PeerFiles, base: string, from: string, manifest?
       } else {
         const kind = key === "extensions" ? "extension" : "theme";
         const pattern = kind === "theme" ? /\.json$/iu : /\.[mc]?[jt]s$/iu;
+        const add = async (path: string) => kind === "theme" ? files.theme(from, path) : files.native(kind, from, basename(path));
         if (pattern.test(root)) {
-          if (accept(root) && await realpath(root).catch(() => "") === root) files.native(kind, from, basename(root));
+          if (accept(root) && await realpath(root).catch(() => "") === root) await add(root);
         } else for (const item of await files.entries(root)) {
           if (item.name.startsWith(".") || !accept(item.path)) continue;
-          if ((kind === "extension" && item.directory) || pattern.test(item.name)) files.native(kind, from, item.name);
+          if ((kind === "extension" && item.directory) || (!item.directory && pattern.test(item.name))) await add(item.path);
         }
       }
     }

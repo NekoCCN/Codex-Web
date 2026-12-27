@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { dedicatedCommands, terminalOnlyCommands } from "./command-ownership.ts";
 import { record, type WireObject } from "./protocol.ts";
 import { downloadWorkspaceFile } from "./workspace-download.ts";
+import { peerPalette, type PeerPalette } from "./peer-theme.ts";
 
 const key = randomBytes(32);
 const digest = (value: unknown) => createHmac("sha256", key).update(JSON.stringify(value)).digest("hex");
@@ -16,6 +17,7 @@ export type Resource = {
   id: string; kind: Kind; name: string; from: string; description: string;
   local?: "disabled" | "name" | "target";
   references?: Record<string, string>;
+  palette?: PeerPalette;
   alias?: string; body?: string; url?: string; reason?: "native" | "policy" | "credentials";
 };
 
@@ -104,6 +106,17 @@ export class PeerFiles {
 
   native(kind: Kind, from: string, name: string) {
     this.add(kind, from, name, { reason: "native" });
+  }
+
+  async theme(from: string, path: string) {
+    if (this.#read.has(path) || !/\.json$/iu.test(path)) return;
+    this.#read.add(path);
+    const text = await this.text(path, 96 * 1024);
+    if (!text) return;
+    let palette: PeerPalette | undefined;
+    try { palette = peerPalette(JSON.parse(text)); } catch { /* No parser details or raw theme contents in the response. */ }
+    if (palette) this.add("theme", from, basename(path), { palette });
+    else this.native("theme", from, basename(path));
   }
 
   servers(from: string, servers: unknown, disabled = false) {

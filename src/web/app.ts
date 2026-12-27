@@ -50,9 +50,11 @@ import { createWorkbenchState } from "./workbench-state.ts";
 import { noticeLifecycle } from "./notice-lifecycle.ts";
 import { motionTime, startMotionSpeed } from "./motion.ts";
 import { createStatusDisplay } from "./status-display.ts";
+import { createPiPalette } from "./pi-palette.ts";
 
 applyStaticLocale();
 const statusDisplay = createStatusDisplay();
+const piPalette = createPiPalette();
 
 const box = (id: string) => byId(id, HTMLElement);
 const btn = (id: string) => byId(id, HTMLButtonElement);
@@ -497,9 +499,12 @@ function startTheme(): void {
   const palette = sel("palette");
   const root = document.documentElement;
   let fadeTimeout: number | undefined;
-  const apply = () => { root.dataset.theme = theme.value === "system" ? (system.matches ? "dark" : "light") : theme.value; };
+  const apply = () => {
+    root.dataset.theme = theme.value === "system" ? (system.matches ? "dark" : "light") : theme.value;
+    piPalette.render();
+  };
   rememberAppearance(theme, "theme", apply);
-  rememberAppearance(palette, "palette", () => { root.dataset.palette = palette.value; });
+  rememberAppearance(palette, "palette", piPalette.render);
   const effects = sel("effects");
   rememberAppearance(effects, "effects", () => { root.dataset.effects = effects.value; });
   startMotionSpeed(sel("motion-speed"));
@@ -4060,7 +4065,7 @@ function listen(): void {
       if (view === current && !follow.active) openSession(session.id, true);
     }, () => {
       if (view === current && !follow.active) void runBuiltin(view, { name: "mcp" }, () => {});
-    });
+    }, piPalette.apply);
   });
   btn("prompt-library-button").addEventListener("click", () => {
     const view = current;

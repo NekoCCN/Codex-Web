@@ -37,7 +37,7 @@ CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run start
 | 工作区 → **工作树与附加目录** | `/worktree`、`/cd` 和 `/add-dir` 可[创建隔离工作树、新开或复制会话、管理额外可写目录](docs/git-worktrees.md) |
 | 工作区 → **记忆与临时提问** | `/memories` 查看选用的记忆摘要，`/btw`、`/side` 发起或取消[一次性提问](docs/thread-tools.md)。`/remote`、`/rc`、`/voice` 可核对远控状态和音色目录 |
 | 工作区 → **项目导入** | `/import` 预检并按类别[导入 Claude Code 或 Cursor 项目资源](docs/codex-terminal.md#导入项目资源)，不覆盖现有文件 |
-| 详情 → **扩展 → 使用 Pi 插件** | `/pi-plugins` 或 `/plugin-bridge` [预览、插入草稿或在新会话使用 Pi 技能、模板与兼容 MCP](docs/plugin-bridge.md) |
+| 详情 → **扩展 → 使用 Pi 插件** | `/pi-plugins` 或 `/plugin-bridge` [预览、插入草稿或在新会话使用 Pi 技能、模板与兼容 MCP](docs/plugin-bridge.md)。[预览或应用 Pi 主题配色](docs/pi-palettes.md) |
 | 外观与语言 | `/title`、`/statusline` [自定义浏览器标签和状态栏](docs/status-display.md)，默认不显示会话名或项目名 |
 | 详情 → **工作区 → 导出对话** | `/export` 直接下载 Markdown。`/raw` 打开可编辑副本，复制、下载或通过系统分享。只导出用户和助手正文，请先检查敏感信息 |
 | 详情 → **扩展** | 浏览当前会话可用的命令、技能和扩展 |

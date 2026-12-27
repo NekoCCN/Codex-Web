@@ -1,4 +1,4 @@
-import { install as installPeer } from "./peer-fixture.ts";
+import { file as writePeerFile, install as installPeer, theme as peerTheme } from "./peer-fixture.ts";
 import { expect, spyOn, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -252,6 +252,78 @@ async function initialSession(f: Fixture, app: App) {
   await answer("Seed complete");
   return { id, path, send, answer, saved };
 }
+
+for (const screen of [compact, desktop]) native("Chromium filters, previews and resets a local Pi palette at " + screen.width + "px", async () => {
+  await fixture(undefined, async (f, app) => {
+    const { root } = await installPeer(f.root);
+    const path = join(root, "themes", "sky.json");
+    const original = await Bun.file(join(root, "settings.json")).text();
+    await writePeerFile(path, JSON.stringify(peerTheme()));
+    await writePeerFile(join(root, "themes", "unsafe.json"), JSON.stringify(peerTheme("url(https://invalid.test/)")));
+    const session = record((await app.api("sessions", { cwd: f.cwd, name: "Pi palette" })).session);
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, String(session.id), true);
+    const { click, wait, query, contains, label } = ui;
+    const bridge = "#plugin-bridge-dialog";
+    const selector = bridge + " .bridge-filters select";
+    const preview = bridge + ' .bridge-row button[aria-label$="sky.json"]';
+    const apply = () => click(bridge + " button", label("应用到此浏览器", "Apply to this browser"));
+    const key = "localStorage.getItem('codex-web-pi-palette')";
+    const active = "document.documentElement.dataset.palette==='pi'";
+    const accent = "getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()";
+    await click("#details-dialog [data-close]");
+    await ui.fill("#prompt", "/pi-plugins");
+    await click("#send-command");
+    await click(selector);
+    await browser.press("End");
+    await browser.press("ArrowUp");
+    await browser.press("Enter");
+    await wait(query(selector) + ".value==='theme'");
+    await contains(bridge, "unsafe.json");
+    expect(await browser.evaluate("document.querySelectorAll('.bridge-row button').length")).toBe(1);
+    await click(preview);
+    await contains(bridge, label("近似配色", "Approximate Web colors"));
+    await ui.fits(bridge);
+    expect(await browser.evaluate(active)).toBe(false);
+    expect(await browser.evaluate(key)).toBeNull();
+    if (screen === compact) {
+      await writePeerFile(path, JSON.stringify(peerTheme("#f80")));
+      await apply();
+      await contains(bridge, "资源已变化");
+      expect(await browser.evaluate(active)).toBe(false);
+      await click(bridge + " button", "返回列表");
+      await click(bridge + " .bridge-filters button");
+      await click(preview);
+    }
+    await ui.visible(".pi-palette-preview");
+    const swatches = await browser.evaluate<string[]>("Array.from(document.querySelectorAll('.pi-palette-preview code'), node => node.textContent)");
+    expect(swatches).toHaveLength(2);
+    expect(swatches[0]).not.toBe(swatches[1]);
+    await apply();
+    await wait(active);
+    expect(await browser.evaluate(accent)).toBe(swatches[0]);
+    expect(await browser.evaluate("JSON.parse(" + key + ")")).toEqual({
+      accent: screen === compact ? "#ff8800" : "#00aaff", wash: "#00afff", base: "#334455",
+    });
+    await click(bridge + " [data-close]");
+    await click("#preferences-button");
+    await ui.chooseLast("#theme", "dark");
+    await wait(accent + "===" + quote(swatches[1]));
+    await ui.visible("#pi-palette-reset");
+    await ui.fits("#workspace-preferences");
+    await browser.navigate(app.url.href);
+    await wait(active);
+    await click("#preferences-button");
+    if (screen === compact) await click("#pi-palette-reset");
+    else await ui.chooseLast("#palette", "glacier");
+    await wait("!(" + active + ")");
+    expect(await browser.evaluate(key)).toBeNull();
+    expect(await browser.evaluate("document.documentElement.style.getPropertyValue('--accent')")).toBe("");
+    expect(await Bun.file(join(root, "settings.json")).text()).toBe(original);
+    expect(f.requests).toHaveLength(0);
+    await ui.fits("#workspace-preferences");
+  });
+}, 35_000);
 
 native("Chromium ignores malformed title preferences and reports blocked storage", async () => {
   await fixture(undefined, async (f, app) => {
