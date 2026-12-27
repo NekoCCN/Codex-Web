@@ -1372,3 +1372,46 @@ for (const screen of [desktop, compact, phone]) native("Chromium manages native 
     await fits();
   });
 }, 35_000);
+
+for (const screen of [desktop, compact]) native("Chromium edits Codex terminal presets without executing commands at " + screen.width + "px", async () => {
+  await fixture(undefined, async (f, app) => {
+    const id = String(record((await app.api("sessions", { cwd: f.cwd })).session).id);
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, id, true);
+    const { click, fill, wait, query, label, visible, fits } = ui;
+    const dialog = "#prompt-library-dialog", slot = dialog + ' [data-preset="0"]';
+    const text = dialog + " textarea", controls = dialog + " button";
+    if (screen.width < 760) await click("#details-dialog [data-close]");
+    await fill("#prompt", "/presets");
+    await click("#send-command");
+    await visible(slot);
+    await fits(dialog);
+    await click(slot);
+    await fill(dialog + ' [name="label"]', "Review");
+    await fill(text, "!whoami");
+    await wait(query(dialog + " .button--primary") + ".disabled");
+    await fill(text, "/review");
+    await fits(dialog);
+    ui.decisions.push(false, true, true);
+    await click(controls, label("保存", "Save"));
+    await visible(text);
+    await click(controls, label("保存", "Save"));
+    await ui.contains(slot, "Review");
+    await click(slot);
+    await wait(query(text) + "?.value === '/review'");
+    await click(controls, label("插入草稿", "Insert into draft"));
+    await wait("!" + query(dialog) + ".open && document.activeElement === " + query("#prompt") +
+      " && " + query("#prompt") + ".value === '/review'");
+    expect(f.requests).toHaveLength(0);
+    await fill("#prompt", "/prompts");
+    await click("#send-command");
+    await ui.contains(dialog, label("Codex 终端预设", "Codex terminal presets"));
+    await click(controls, label("Codex 终端预设", "Codex terminal presets"));
+    await click(slot);
+    await click(controls, label("删除", "Delete"));
+    await ui.contains(slot, label("空位", "Empty"));
+    expect(ui.confirmations).toHaveLength(3);
+    expect(f.requests).toHaveLength(0);
+    await fits(dialog);
+  });
+}, 30_000);

@@ -36,6 +36,7 @@ CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run start
 | 工作区 → **提供商与配置** | `/debug-config` 查看来源，`/profiles` 查看权限配置。`/providers` 和 `/experimental` 支持[切换符合条件的默认提供商和运行时设置](docs/codex-terminal.md#运行时功能和模型提供商) |
 | 工作区 → **工作树与附加目录** | `/worktree`、`/cd` 和 `/add-dir` 可[创建隔离工作树、新开或复制会话、管理额外可写目录](docs/git-worktrees.md) |
 | 工作区 → **记忆与临时提问** | `/memories` 查看选用的记忆摘要，`/btw`、`/side` 发起或取消[一次性提问](docs/thread-tools.md)。`/remote`、`/rc`、`/voice` 可核对远控状态和音色目录 |
+| 工作区 → **项目与会话分区** | `/projects` 管理[当前目录的原生项目、线程归属、置顶和分区](docs/codex-terminal.md#codex-项目与会话分区) |
 | 工作区 → **项目导入** | `/import` 预检并按类别[导入 Claude Code 或 Cursor 项目资源](docs/codex-terminal.md#导入项目资源)，不覆盖现有文件 |
 | 详情 → **扩展 → 使用 Pi 插件** | `/pi-plugins` 或 `/plugin-bridge` [预览、插入草稿或在新会话使用 Pi 技能、模板与兼容 MCP](docs/plugin-bridge.md)。[预览或应用 Pi 主题配色](docs/pi-palettes.md) |
 | 外观与语言 | `/title`、`/statusline` [自定义浏览器标签和状态栏](docs/status-display.md)，默认不显示会话名或项目名 |
@@ -46,7 +47,7 @@ CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run start
 | 对话区和输入框 | 查看流式回复、工具结果和审批，选择模型、思考档位和模式，发送、转向、排队或停止。用 `@` 引用文件，回形针上传附件，`/` 查找命令 |
 | 详情 → **子代理** | 创建子任务、查看输出、追加指令或中止。本机子任务需要独立 Codex、内建只读或工作区沙箱及人工审批。更改权限前请结束本机子任务 |
 | 详情 → **待办** | 查看会话实际报告的任务、状态和历史 |
-| 输入框 → **提示词库** | 编辑并启用项目说明，按需插入草稿，或在首轮、压缩后及每次普通输入时附加 |
+| 输入框 → **提示词库** | `/prompts` 管理工作台提示词。`/presets` 查看、编辑和删除 [Codex 终端的 0 到 9 号预设](docs/codex-terminal.md#终端预设)，可手动插入草稿 |
 | 输入框下方与 **概览** | 查看上下文、缓存和用量，预览或设置模型压缩阈值。统计内容取决于模型与 CLI 的回执 |
 | 会话标题栏 | 新建分支、复制会话、重命名、归档，或在可用时交回本机 CLI |
 
@@ -67,7 +68,7 @@ CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run start
 - 默认启动独立的 `codex app-server`。需要和 TUI 共享运行中会话时，在本机使用[受保护的 Unix 套接字](docs/codex-terminal.md)。独立运行的其他终端无法实时接入。
 - 登录、退出、工作区切换和会话插件开关要求本机直连独立服务。账号切换受 [Codex 0.180.0 工作区接口](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/account_processor/workspace_switching.rs) 限制。不同账号请先退出再登录。新配置也会影响使用同一 `CODEX_HOME` 的 CLI。
 - 额度和套餐以原生服务实际返回为准。API 密钥继续交给本机 CLI 配置。`/account`、`/review`、`/goal`、`/permissions`、`/skills`、`/mcp` 和 `/plugins` 可直接打开对应界面。
-- `/pwd` 查看工作目录，`/clear` 新建空白会话并保留历史。`/theme` 设置网页外观与语言，`/keybindings` 查看网页快捷键。[Codex 0.180.0 已弃用回复风格设置](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md#deprecated-thread-personality-setting)，建议用 `/presets` 写入具体风格要求。
+- `/pwd` 查看工作目录，`/clear` 新建空白会话并保留历史。`/theme` 设置网页外观与语言，`/keybindings` 查看网页快捷键。[Codex 0.180.0 已弃用回复风格设置](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md#deprecated-thread-personality-setting)，可在 `/prompts` 中设置要自动附加的风格要求。
 - 停止独立会话后，点「退回的消息」可把确认已移出队列的文字追加到草稿。退回列表只保留在当前页面，刷新前请处理，图片需重新附加。共享连接停止时保留原生队列。
 - 工作台状态默认保存在 `~/.codex-web`，可通过 `CODEX_WEB_DATA` 改写。CLI 的配置和历史优先取 `CODEX_WEB_CLI_AGENT_DIR`，随后为 `CODEX_HOME`，最后为 `~/.codex`。工作台访问密码与模型账号分别管理。
 - 默认只监听本机。获准访问的人可以操作工作目录并调用本机工具。远程访问前请配置[密码和 HTTPS](packaging/npm/README.md#访问保护)。不要把未受保护的服务直接暴露到网络。

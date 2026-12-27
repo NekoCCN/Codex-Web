@@ -38,7 +38,7 @@ export async function readProfile(rpc: Rpc, cwd: string, root?: ProfileRoot) {
   if (users.length !== 1 || !layer || record(layer.name).file !== path || record(layer.name).profile !== null ||
       !str(layer.version) || record(result.config).profile != null) throw changed();
   const user = record(layer.config);
-  const exclusive = (group: "plugins" | "mcp_servers" | "features" | "model_providers" | "marketplaces", key: string) => layers.every(other =>
+  const exclusive = (group: "plugins" | "mcp_servers" | "features" | "model_providers" | "marketplaces" | "tui", key: string) => layers.every(other =>
     other === layer || (group === "marketplaces"
       ? !Object.keys(record(record(other.config)[group])).some(name => name.toLowerCase() === key.toLowerCase())
       : !Object.hasOwn(record(record(other.config)[group]), key)));

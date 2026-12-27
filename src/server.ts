@@ -1045,9 +1045,9 @@ export async function startApp(settings: AppSettings) {
           const input = await payload(request, MAX_JSON_BYTES);
           if (route[2] === "provider-settings") return json(await sessions.provider(id, "provider_configure", providerSettings.parse(input)));
           const action = providerControl.parse(input);
-          const localOnly = profileMutation(action.action) || ["report", "plugin_toggle", "mcp_login_status", "mcp_resource_read",
+          const localOnly = profileMutation(action.action) || ["presets", "report", "plugin_toggle", "mcp_login_status", "mcp_resource_read",
             "provider_review", "import_inventory", "marketplace_sources", "project_inventory", "project_change"].includes(action.action);
-          const profileAccess = ["report", "plugin_manage", "plugin_read", "mcp_toggle", "mcp_login", "mcp_login_status", "mcp_resource_read", "provider_review",
+          const profileAccess = ["presets", "preset_change", "report", "plugin_manage", "plugin_read", "mcp_toggle", "mcp_login", "mcp_login_status", "mcp_resource_read", "provider_review",
             "provider_default", "experimental_toggle", "import_project", "import_inventory", "marketplace_sources", "marketplace_change",
             "project_inventory", "project_change"].includes(action.action) ||
             action.action === "resources" && ["mcp", "experimental", "providers", "warnings"].includes(action.kind);

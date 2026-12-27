@@ -6,7 +6,7 @@ export const panelCommands = [
   ["exit", "closeTab", "关闭会话并保留历史", "Close session and keep history"],
   ["pwd", "cwd", "当前工作目录", "Working directory"],
   ["clear", "fresh", "新建空白会话并保留历史", "Start a fresh session and keep history"],
-  ["presets", "library", "提示词库", "Prompt library"],
+  ["presets", "library", "Codex 终端预设", "Codex terminal presets"],
   ["init", "brief", "起草 AGENTS.md 请求", "Draft AGENTS.md request"],
   ["recap", "brief", "起草会话回顾请求", "Draft recap request"],
   ["debug-config", "layers", "配置来源与优先级", "Configuration sources and priority"],

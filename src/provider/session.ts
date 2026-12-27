@@ -1,3 +1,4 @@
+import { presets } from "./presets.ts";
 import { reportZip } from "./report.ts";
 import { expandTemplate } from "../plugin-template.ts";
 import type { PeerPlugins } from "../plugin-bridge.ts";
@@ -785,6 +786,13 @@ export class Session {
         if (!parsed.success) throw badInput();
         const action = parsed.data;
         const local = directLocal === true && !this.#rpc.socket && !this.child && !this.archived;
+        if (action.action === "presets" || action.action === "preset_change") {
+          if (!local) throw new WebError(403, "local_only", "终端预设仅限本机直连独立 Codex。");
+          const run = () => presets(this.#catalog, this.cwd, this.route, action);
+          if (action.action === "presets") return run();
+          if (!this.idle) throw busy();
+          return this.#modify(run);
+        }
         if (action.action === "report") {
           if (!local) throw new WebError(403, "local_only", "反馈包仅限本机直连。");
           if (!this.idle) throw busy();

@@ -2582,7 +2582,7 @@ async function runBuiltin(view: View, command: BuiltinCommand, fail: (text: stri
       return manager.open;
     }
     if (panel === "library") {
-      btn("prompt-library-button").click();
+      showPromptLibrary(command.name === "presets");
       return promptLibrary.open;
     }
     if (panel === "mode") {
@@ -2989,6 +2989,13 @@ let commandRequest: AbortController | undefined;
 let commandOptions: readonly Wire[] = [];
 
 let promptLibraryView: View | undefined;
+function showPromptLibrary(presets: boolean) {
+  const view = current;
+  if (!nativeExtraManagement || promptLibrary.open || !extraSession(view) || sessionTransitionPending(view.session.id)) return;
+  promptLibraryView = view;
+  openPromptLibrary(api, promptLibrary, view.session.id, () => extraSession(view),
+    text => appendToDraft(view.session.id, text, false), presets);
+}
 
 const acpNative = mountAcpNative({
   request: (path, body, signal) => api.request(path, body, signal),
@@ -4067,12 +4074,7 @@ function listen(): void {
       if (view === current && !follow.active) void runBuiltin(view, { name: "mcp" }, () => {});
     }, piPalette.apply);
   });
-  btn("prompt-library-button").addEventListener("click", () => {
-    const view = current;
-    if (!nativeExtraManagement || promptLibrary.open || !extraSession(view) || sessionTransitionPending(view.session.id)) return;
-    promptLibraryView = view;
-    openPromptLibrary(api, promptLibrary, view.session.id, () => extraSession(view), text => appendToDraft(view.session.id, text, false));
-  });
+  btn("prompt-library-button").addEventListener("click", () => showPromptLibrary(false));
   promptLibrary.addEventListener("close", () => {
     if (promptLibrary.open) return;
     const view = promptLibraryView;

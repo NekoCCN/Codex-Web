@@ -4,9 +4,9 @@ const id = z.string().min(1).max(200).regex(/^[\w.-]+$/u);
 const opaque = z.string().regex(/^[0-9a-f]{64}$/u);
 const confirmProfile = z.literal(true);
 export const profileMutation = (action: unknown) =>
-  ["skill_toggle", "plugin_manage", "mcp_toggle", "mcp_login", "mcp_reload", "provider_default", "experimental_toggle", "import_project", "marketplace_change"].includes(String(action));
+  ["preset_change", "skill_toggle", "plugin_manage", "mcp_toggle", "mcp_login", "mcp_reload", "provider_default", "experimental_toggle", "import_project", "marketplace_change"].includes(String(action));
 export const providerInspection = (action: unknown) =>
-  ["resources", "plugin_read", "mcp_login_status", "provider_review", "export_markdown", "import_inventory", "marketplace_sources", "project_inventory"].includes(String(action));
+  ["presets", "resources", "plugin_read", "mcp_login_status", "provider_review", "export_markdown", "import_inventory", "marketplace_sources", "project_inventory"].includes(String(action));
 const projectName = z.string().min(1).max(80).refine(name => name === name.trim() &&
   /^[\p{L}\p{N}][\p{L}\p{N}\p{M} _.,()（）·-]*$/u.test(name) &&
   !/(?:\.\.|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[\w-]{6,}|[a-z0-9_-]{36,})/iu.test(name));
@@ -20,7 +20,17 @@ export const providerSettings = z.strictObject({
   sandbox: z.enum(["readOnly", "workspaceWrite"]).optional(),
 }).refine(settings => Object.keys(settings).length > 0);
 
+export const presetSlot = z.string().regex(/^[0-9]$/u);
+export const presetValue = z.strictObject({
+  input: z.string().max(8000).refine(text => !!text.trim() && !text.trimStart().startsWith("!") &&
+    !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\p{Cs}]/u.test(text) && Buffer.byteLength(text) <= 8000),
+  label: z.string().max(256).regex(/^[^\p{Cc}\p{Cf}\p{Cs}]*$/u).optional(),
+});
 export const providerControl = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("presets"), slot: presetSlot.optional(), revision: opaque.optional() })
+    .refine(item => (item.slot === undefined) === (item.revision === undefined)),
+  z.strictObject({ action: z.literal("preset_change"), slot: presetSlot, revision: opaque,
+    value: presetValue.nullable(), confirmProfile }),
   z.strictObject({ action: z.literal("report"), confirmed: z.literal(true), includeDetails: z.boolean(),
     reason: z.string().trim().max(2000).regex(/^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]*$/u) }),
   z.strictObject({

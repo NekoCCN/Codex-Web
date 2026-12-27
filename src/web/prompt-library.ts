@@ -1,4 +1,4 @@
-import { sessionPath, type Api } from "./api.ts";
+import { RequestError, sessionPath, type Api } from "./api.ts";
 import { button, byId, el, errorText, field, list, notice, object, option, str, type Wire } from "./dom.ts";
 import { tr } from "./locale.ts";
 
@@ -13,7 +13,7 @@ const schedule = (mode: string) => mode === "always" ? tr("每次普通发送", 
   : tr("会话开始与压缩后", "At session start and after compaction");
 
 export function openPromptLibrary(api: Api, dialog: HTMLDialogElement, id: string, current: () => boolean,
-  draft: (text: string) => boolean) {
+  draft: (text: string) => boolean, presets: boolean) {
   const slot = byId("prompt-library-slot", HTMLElement);
   const cancel = new AbortController();
   const status = el("p", "notice small");
@@ -21,6 +21,8 @@ export function openPromptLibrary(api: Api, dialog: HTMLDialogElement, id: strin
   const body = el("fieldset", "stack stack--tight");
   const hint = el("p", "small muted", tr("本工作台的所有会话共用。启用的提示词会随普通消息发给模型，不影响命令或排队消息。",
     "Shared across this workbench. Enabled prompts are sent to the model with normal messages, never commands or queued messages."));
+  const webHint = hint.textContent;
+  const terminal = tr("Codex 终端预设", "Codex terminal presets");
   slot.className = "stack stack--tight";
   slot.replaceChildren(hint, status, body);
   const active = () => !cancel.signal.aborted && dialog.open && current();
@@ -34,17 +36,25 @@ export function openPromptLibrary(api: Api, dialog: HTMLDialogElement, id: strin
     pending = body.disabled = true;
     body.setAttribute("aria-busy", "true");
     report(tr("处理中…", "Working…"));
+    const native = input.action === "presets" || input.action === "preset_change";
     let data: Wire;
     try {
-      data = await api.request(sessionPath(id) + "/extra", { surface: "prompts", input }, cancel.signal);
+      data = native ? await api.request(sessionPath(id) + "/provider-actions", input, cancel.signal)
+        : await api.request(sessionPath(id) + "/extra", { surface: "prompts", input }, cancel.signal);
     } catch (error) {
-      if (active()) report(errorText(error), true);
+      const code = error instanceof RequestError ? error.code : "";
+      if (active()) report(!native ? errorText(error)
+        : code === "local_only" ? tr("终端预设仅限本机直连独立工作台。", "Terminal presets require a direct local, standalone workbench.")
+        : code === "resource_changed" ? tr("配置已变化或无法单独修改，请刷新核对。", "Configuration changed or cannot be edited separately. Refresh and review.")
+        : code === "resource_unconfirmed" ? tr("未收到保存确认，请刷新后核对。", "Save unconfirmed. Refresh and verify.")
+        : errorText(error), true);
       return;
     } finally {
       pending = body.disabled = false;
       body.removeAttribute("aria-busy");
     }
     if (!active()) return;
+    if (native) { report(); then(data); return; }
     if (data.ok !== true) {
       report(failures[str(data.code)] || tr("无法完成操作，请刷新后重试。", "Refresh the list and try again."), true);
       if (!body.childElementCount) body.append(button(tr("重试", "Retry"), showList));
@@ -97,13 +107,72 @@ export function openPromptLibrary(api: Api, dialog: HTMLDialogElement, id: strin
     name.focus();
   }
 
+  function showPresets() {
+    hint.textContent = tr("Codex 终端预设保存在个人配置中。选择编号查看或编辑。插入草稿后需手动发送。",
+      "Codex terminal presets are saved in your profile. Choose a slot to review or edit. Drafts are never sent automatically.");
+    const header = el("div", "row");
+    header.append(button(tr("工作台提示词", "Web prompts"), showList), button(tr("刷新", "Refresh"), showPresets));
+    body.replaceChildren(header);
+    void request({ action: "presets" }, result => {
+      const items = list(result.items).map(object);
+      const revision = str(result.revision);
+      for (const slot of "1234567890") {
+        const item = items.find(row => row.slot === slot);
+        const caption = item ? str(item.label) || tr("未命名预设", "Untitled preset") : tr("空位", "Empty");
+        const choose = button(slot + " · " + caption, () => {
+          void request({ action: "presets", slot, revision }, data => editPreset(slot, revision, data.value));
+        }, item ? "break" : "button--quiet");
+        choose.dataset.preset = slot;
+        body.append(choose);
+      }
+      header.querySelector("button")?.focus();
+    });
+  }
+
+  function editPreset(slot: string, revision: string, saved: unknown) {
+    const label = el("input"), input = el("textarea"), size = el("p", "small muted numerical");
+    label.name = "label";
+    label.maxLength = 256;
+    label.value = str(object(saved).label);
+    input.name = "input";
+    input.maxLength = 8000;
+    input.rows = 7;
+    input.value = str(object(saved).input);
+    const change = (value: Wire | null) => {
+      const action = value ? tr("保存", "Save") : tr("删除", "Delete");
+      if (confirm(action + " · " + terminal + " " + slot + "\n" + tr("写入 Codex 用户配置，影响使用此配置的终端。", "Updates the Codex profile used by your terminals."))) {
+        void request({ action: "preset_change", slot, revision, value, confirmProfile: true }, showPresets);
+      }
+    };
+    const save = button(tr("保存", "Save"), () => change({ input: input.value, label: label.value.trim() || undefined }), "button--primary");
+    const insert = button(tr("插入草稿", "Insert into draft"), () => {
+      if (draft(input.value)) dialog.close("insert");
+      else report(tr("无法插入，请检查草稿长度或命令。", "Check the draft length or clear its command."), true);
+    });
+    const update = () => {
+      const bytes = new TextEncoder().encode(input.value).length;
+      const shell = input.value.trimStart().startsWith("!");
+      size.textContent = bytes + " / 8000 UTF-8 " + tr("字节", "bytes") + (shell ? tr(" · 不支持 Shell 指令", " · No shell commands") : "");
+      save.disabled = insert.disabled = !input.value.trim() || bytes > 8000 || shell;
+    };
+    const actions = el("div", "row");
+    actions.append(save, insert, button(tr("返回", "Back"), showPresets));
+    if (saved) actions.append(button(tr("删除", "Delete"), () => change(null), "button--danger"));
+    input.addEventListener("input", update);
+    update();
+    body.replaceChildren(el("h3", "", terminal + " " + slot), field(tr("标签（选填）", "Label (optional)"), label),
+      field(tr("提示词或斜杠命令", "Prompt or slash command"), input), size, actions);
+    input.focus();
+  }
+
   function showList() {
+    hint.textContent = webHint;
     void request({ action: "list" }, result => {
       const rows = list(result.prompts).map(object);
       const create = button(tr("新增提示词", "Add prompt"), () => editor(), "button--primary");
       create.disabled = rows.length >= 64;
       const toolbar = el("div", "row row--between");
-      toolbar.append(create, el("span", "numerical small muted", rows.length + " / 64"));
+      toolbar.append(create, button(terminal, showPresets), el("span", "numerical small muted", rows.length + " / 64"));
       body.replaceChildren(toolbar);
       if (!rows.length) body.append(el("p", "small muted", tr("还没有提示词。保存后也可手动插入草稿。", "No prompts yet. Save one to insert into drafts.")));
       for (const row of rows) {
@@ -137,5 +206,6 @@ export function openPromptLibrary(api: Api, dialog: HTMLDialogElement, id: strin
     if (slot.contains(body)) slot.replaceChildren();
   }, { once: true });
   dialog.showModal();
-  showList();
+  if (presets) showPresets();
+  else showList();
 }

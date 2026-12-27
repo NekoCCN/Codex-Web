@@ -56,6 +56,12 @@
 
 **永久删除 `/delete` 仅限本机终端。** 在网页的命令列表搜索 `/delete`，可以查看原因并打开「会话总览」。直接输入该命令不会发送给模型或更改历史。Codex 0.180.0 的 [`thread/delete`](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/thread_delete.rs#L31-L110) 会递归删除所有派生子会话，即使不选择保存的侧聊也如此。接口不能要求「仅当没有子会话时才删除」。[列表查询](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/state/src/runtime/threads.rs#L1326-L1362)还可能遗漏索引不完整的子会话，预先检查无法保证只删除一条记录。
 
+## 终端预设
+
+在本机直连独立工作台时，执行 `/presets` 或在「提示词库」点「Codex 终端预设」。选择编号查看正文，可以插入草稿，或在确认后保存、删除这一项。插入不会发送消息或执行命令。终端预设与 `/prompts` 的自动附加提示词分开保存。
+
+操作只针对当前 Codex 用户配置的 `tui.presets`。其他配置层覆盖预设或操作期间配置发生变化时，刷新后再核对。遵循 [Codex 0.180.0 编号约定](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/config.schema.json#L6219-L6226) 和 [输入校验](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/config/src/types.rs#L865-L879)，支持 0 到 9，每项最多 8,000 个 UTF-8 字节，不接受以 `!` 开头的 Shell 命令。网页标签限 256 个字符。
+
 ## Codex 项目与会话分区
 
 输入 `/projects`，也可以从工作区打开「Codex 项目与会话分区」。仅本机直连的前台独立工作台提供管理操作。这里的项目和分区由 Codex App Server 保存，不会移动文件、改动工作目录、扩大权限或触发模型调用。
