@@ -105,6 +105,34 @@ native("confirmed skills and templates work in one fresh native session only", a
   } finally { await f.close(); }
 }, 30_000);
 
+native("manual-only skills are absent from model discovery until explicitly requested", async () => {
+  const f = await loopback();
+  try {
+    const { base } = await install(f.root);
+    const dir = join(base, "skills", "manual");
+    await file(join(dir, "SKILL.md"), "---\nname: manual\ndescription: MANUAL_LABEL\ndisable-model-invocation: true\n---\nMANUAL_TEXT");
+    const app = await http(f);
+    try {
+      const sessionId = record((await app.api("sessions", { cwd: f.cwd })).session).id;
+      const page = await app.api("plugin-bridge", { action: "list", sessionId, kind: "skill" });
+      const row = array(page.items).map(record).find(item => item.name === "manual")!;
+      expect(row.explicitOnly).toBe(true);
+      const start = { action: "start", ids: [row.id], sessionId, confirmed: true };
+      const created = record((await app.api("plugin-bridge", start, 201)).session);
+      const path = "sessions/" + created.id;
+      const command = { action: "command", invocation: "$" + prefix + "-manual", arguments: "test" };
+      expect(JSON.stringify(await app.api(path + "/options"))).toContain(command.invocation);
+      const received = f.next("request");
+      await app.api(path + "/actions", { action: "prompt", message: "test" });
+      expect(JSON.stringify(await received)).not.toMatch(/MANUAL_LABEL|MANUAL_TEXT|(?:pi|codex)-manual/u);
+      for (let i = 0; i < 80 && record((await app.api(path)).session).running; i++) await Bun.sleep(50);
+      const explicit = f.next("request");
+      await app.api(path + "/actions", command);
+      expect(JSON.stringify(await explicit)).toContain("MANUAL_TEXT");
+    } finally { await app.stop(); }
+  } finally { await f.close(); }
+}, 30_000);
+
 native("portable MCP registration connects only after confirmation and carries no source credentials", async () => {
   const f = await loopback();
   const methods: string[] = [], auth: string[] = [];

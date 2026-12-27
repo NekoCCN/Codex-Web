@@ -70,7 +70,7 @@ export class PeerPlugins {
 
   async stage() {
     try {
-      for (const { alias, kind, body, description, url, references } of this.selected) {
+      for (const { alias, kind, body, description, url, references, explicitOnly } of this.selected) {
         if (!alias) throw changed();
         if (kind === "mcp" && url) this.servers[alias] = { url };
         else if (kind === "prompt" && body) this.prompts.set(alias, body);
@@ -82,6 +82,11 @@ export class PeerPlugins {
             const target = join(dir, ref);
             await mkdir(dirname(target), { recursive: true, mode: 0o700 });
             await writeFile(target, text, { mode: 0o600, flag: "wx" });
+          }
+          if (explicitOnly) {
+            await mkdir(join(dir, "agents"), { mode: 0o700 });
+            await writeFile(join(dir, "agents", "openai.yaml"), "policy:\n  allow_implicit_invocation: false\n",
+              { mode: 0o600, flag: "wx" });
           }
           const details = description || alias;
           await writeFile(path, "---\nname: " + alias + "\ndescription: " + JSON.stringify(details) + "\n---\n" + body + "\n",

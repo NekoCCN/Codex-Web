@@ -17,6 +17,7 @@ export type Resource = {
   id: string; kind: Kind; name: string; from: string; description: string;
   local?: "disabled" | "name" | "target";
   references?: Record<string, string>;
+  explicitOnly?: true;
   palette?: PeerPalette;
   alias?: string; body?: string; url?: string; reason?: "native" | "policy" | "credentials";
 };
@@ -170,12 +171,13 @@ export class PeerFiles {
     const description = clean(meta.description, 440);
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/gu, "-").slice(0, 54).replace(/^-|-$/gu, "");
     const alias = this.prefix + "-" + (slug || digest([from, name]).slice(0, 8));
-    const restricted = (Object.hasOwn(meta, "disable-model-invocation") && meta["disable-model-invocation"] !== false) ||
+    const explicitOnly = kind === "skill" && meta["disable-model-invocation"] === true;
+    const restricted = (!explicitOnly && Object.hasOwn(meta, "disable-model-invocation") && meta["disable-model-invocation"] !== false) ||
       (Object.hasOwn(meta, "user-invocable") && meta["user-invocable"] !== true) ||
       ["allowed-tools", "hooks", "context", "agent"].some(key => Object.hasOwn(meta, key));
     if (disabled || restricted) return this.add(kind, from, name, { reason: "policy" });
     const references = kind === "skill" ? await this.#references(path, body) : undefined;
-    this.add(kind, from, name, { description, body, references,
+    this.add(kind, from, name, { description, body, references, ...(explicitOnly && { explicitOnly: true }),
       ...(kind === "prompt" && reserved.has(alias) ? { reason: "native" as const } : { alias }) });
   }
 
