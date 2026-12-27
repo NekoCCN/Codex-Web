@@ -367,11 +367,11 @@ function activity(data: Wire, state: Wire, speed?: GenerationSpeed): HTMLElement
       [tr("估算费用", "Estimated cost"), costText],
       [tr("失败请求", "Failed requests"), format(failures.erroredRequests)],
     ], "usage"),
-    metricGroup(tr("原生内存", "Native memory"), [
+    ...(memoryKnown ? [metricGroup(tr("原生内存", "Native memory"), [
       [tr("Codex 宿主主堆（引擎共享）", "Codex host heap (shared by the engine)"), mainHeap !== undefined ? formatBytes(mainHeap) : NO_SIGNAL],
-      [tr("本会话内核堆", "Session kernel heap"), kernelHeap !== undefined ? formatBytes(kernelHeap) : (memoryKnown ? NOT_REPORTED : NO_SIGNAL)],
-      [tr("本会话内核数", "Session kernel count"), kernelCount !== undefined ? format(kernelCount) : (memoryKnown ? NOT_REPORTED : NO_SIGNAL)],
-    ], "memory"));
+      [tr("本会话内核堆", "Session kernel heap"), kernelHeap !== undefined ? formatBytes(kernelHeap) : NOT_REPORTED],
+      [tr("本会话内核数", "Session kernel count"), kernelCount !== undefined ? format(kernelCount) : NOT_REPORTED],
+    ], "memory")] : []));
   breakdown.classList.add("metric-breakdown");
   section.append(breakdown);
   if (highlights.querySelector(".metric-unreported")) {

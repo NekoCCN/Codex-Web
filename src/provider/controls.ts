@@ -40,9 +40,11 @@ export const providerControl = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("queue_update"), id, text: prompt }),
   z.strictObject({ action: z.literal("queue_reorder"), ids: z.array(id).min(1).max(256).refine(ids => new Set(ids).size === ids.length) }),
   z.strictObject({ action: z.literal("mcp_reload") }),
-  z.strictObject({ action: z.literal("resources"), kind: z.enum(["mcp", "plugins", "apps"]) }),
+  z.strictObject({ action: z.literal("resources"), kind: z.enum(["mcp", "plugins", "apps", "skills", "providers", "experimental", "profiles", "layers"]),
+    offset: z.int().nonnegative().optional() }).refine(input => input.kind === "skills" || input.offset === undefined),
   z.strictObject({ action: z.literal("plugin_read"), id: opaque }),
   z.strictObject({ action: z.literal("plugin_toggle"), id: opaque, enabled: z.boolean() }),
+  z.strictObject({ action: z.literal("skill_toggle"), id: opaque, enabled: z.boolean(), confirmProfile: z.literal(true) }),
 ]);
 
 type Limit = { usedPercent: number; resetsAt?: number; windowDurationMins?: number };
@@ -67,7 +69,8 @@ export type ProviderOptions = {
   account?: { type: string; planType?: string } | null;
   rateLimits?: { primary?: Limit; secondary?: Limit };
   diff?: string;
-  skills?: (Feature & { description: string })[];
+  skills?: (Feature & { description: string; displayName?: string; scope: string; id?: string; invocation?: string })[];
+  skillCount?: number;
   plugins?: Feature[];
   hooks?: Feature[];
 };

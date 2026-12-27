@@ -29,13 +29,16 @@ CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run start
 | 位置 | 可执行的操作 |
 | --- | --- |
 | 侧栏底部的 **Codex 账号** | 查看脱敏登录状态、套餐、额度窗口、余额和用量。使用 ChatGPT 浏览器或设备码登录，取消登录、退出或切换当前账号下的工作区 |
-| 详情 → **工作区** | 设置文件权限、命令审批、回复风格、思考摘要和记忆。发起审查、管理目标和输入队列，查看后台终端与本轮差异 |
+| 详情 → **工作区** | 设置文件权限、命令审批、思考摘要和记忆。发起审查、管理目标和输入队列，查看后台终端 |
+| 工作区 → **Git 更改与本轮差异** | 用 `/diff` 查看当前目录内已暂存、未暂存和未跟踪的文件，按文件预览。Codex 返回的本轮差异单独显示 |
+| 工作区 → **项目说明与会话回顾** | 用 `/init` 或 `/recap` 打开面板，点击按钮把请求加入草稿。检查并发送后才会调用模型 |
+| 工作区 → **配置、技能与扩展** | [查找、引用和启停技能](docs/codex-terminal.md#技能)，查看 MCP 服务、工具和资源，按会话启停插件。用 `/debug-config` 查看配置来源与优先级。模型提供商、权限配置列表和实验功能状态均为只读 |
 | 详情 → **工作区 → 导出对话** | 用 `/export` 下载当前分支的 Markdown 正文，移除工具、思考和附件内容。正文可能包含项目说明，分享前请检查 |
-| 详情 → **扩展** | 从技能、命令和扩展中选择操作。查看 MCP 服务、工具和资源，在原生线程支持时启停该会话的插件 |
+| 详情 → **扩展** | 浏览当前会话可用的命令、技能和扩展 |
 | 侧栏 → **会话管理** | 按项目查看原生历史、搜索对话正文、预览记录，批量归档或恢复。归档保留原生历史 |
 | 侧栏 → **实时** | 接入共享的 Codex App Server，连接正在运行的线程并接收输出。见[终端、账号、插件和待办](docs/codex-terminal.md) |
 | 对话区和输入框 | 查看流式回复、工具结果和审批，选择模型、思考档位和模式，发送、转向、排队或停止。用 `@` 引用文件，回形针上传附件，`/` 查找命令 |
-| 详情 → **子代理** | 创建子任务、查看输出、追加指令或中止。可选配外部 ACP 代理 |
+| 详情 → **子代理** | 创建子任务、查看输出、追加指令或中止。本机子任务需要独立 Codex、内建只读或工作区沙箱及人工审批。更改权限前请结束本机子任务 |
 | 详情 → **待办** | 查看会话实际报告的任务、状态和历史 |
 | 输入框 → **提示词库** | 编辑并启用项目说明，按需插入草稿，或在首轮、压缩后及每次普通输入时附加 |
 | 输入框下方与 **概览** | 查看上下文、缓存和用量，预览或设置模型压缩阈值。统计内容取决于模型与 CLI 的回执 |
@@ -44,7 +47,8 @@ CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run start
 <details>
 <summary>手机深色界面与交互式内容示例</summary>
 
-<img src="docs/screenshots/mobile.png" width="320" alt="手机端的Codex 账号界面">
+<img src="docs/screenshots/mobile.png" width="320" alt="手机端的 Codex 账号界面">
+<img src="docs/screenshots/git-diff.png" width="320" alt="手机端按文件查看 Git 已暂存和未暂存的差异">
 
 截图使用隔离的测试配置、真实 Codex CLI 和本机模拟模型响应。工作台支持文件交付、[交互表单](docs/genui-examples.json)、[关系图](docs/genui-relations.json) 和[练习](docs/genui-practice.json)。受保护的实例还可打开本机开发服务预览。
 
@@ -54,7 +58,9 @@ CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run start
 
 - 默认启动独立的 `codex app-server`。需要和 TUI 共享运行中会话时，在本机使用[受保护的 Unix 套接字](docs/codex-terminal.md)。独立运行的其他终端无法实时接入。
 - 登录、退出、工作区切换和会话插件开关要求本机直连独立服务。账号切换受 [Codex 0.180.0 工作区接口](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/account_processor/workspace_switching.rs) 限制。不同账号请先退出再登录。新配置也会影响使用同一 `CODEX_HOME` 的 CLI。
-- 额度和套餐以原生服务实际返回为准。API 密钥继续交给本机 CLI 配置。`/account`、`/review`、`/goal`、`/permissions`、`/diff`、`/mcp`、`/plugins` 可直接打开对应界面。
+- 额度和套餐以原生服务实际返回为准。API 密钥继续交给本机 CLI 配置。`/account`、`/review`、`/goal`、`/permissions`、`/skills`、`/mcp` 和 `/plugins` 可直接打开对应界面。
+- `/pwd` 查看工作目录，`/clear` 新建空白会话并保留历史。`/theme` 设置网页外观与语言，`/keybindings` 查看网页快捷键。[Codex 0.180.0 已弃用回复风格设置](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md#deprecated-thread-personality-setting)，建议用 `/presets` 写入具体风格要求。
+- 停止独立会话后，点「退回的消息」可把确认已移出队列的文字追加到草稿。退回列表只保留在当前页面，刷新前请处理，图片需重新附加。共享连接停止时保留原生队列。
 - 工作台状态默认保存在 `~/.codex-web`，可通过 `CODEX_WEB_DATA` 改写。CLI 的配置和历史优先取 `CODEX_WEB_CLI_AGENT_DIR`，随后为 `CODEX_HOME`，最后为 `~/.codex`。工作台访问密码与模型账号分别管理。
 - 默认只监听本机。获准访问的人可以操作工作目录并调用本机工具。远程访问前请配置[密码和 HTTPS](packaging/npm/README.md#访问保护)。不要把未受保护的服务直接暴露到网络。
 
@@ -66,7 +72,7 @@ CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run start
 { "version": 1, "roles": { "external-demo": { "command": "/absolute/path/to/agent", "args": ["--acp"] } } }
 ```
 
-清单指定可在本机执行的程序。在工作台里选择已配置的后端、角色、模型和临时覆盖项。子任务会独立消耗模型额度。
+清单指定可在本机执行的程序。在工作台里选择已配置的后端、角色、模型和临时覆盖项。外部 ACP 程序有自己的权限和审批规则，请在启动前核对。子任务会独立消耗模型额度。
 
 ## 开发与验证
 

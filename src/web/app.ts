@@ -111,6 +111,7 @@ const providerPanel = bindProviderPanel(api, providerControls);
 const profile = createProfile(api);
 let providerTarget: string | undefined;
 const commandDialog = dialog("command-dialog");
+const returnedDialog = dialog("returned-dialog");
 const promptLibrary = dialog("prompt-library-dialog");
 const extensionPanel = createExtensionPanel(commandDialog);
 const sessionMode = mountSessionMode();
@@ -126,6 +127,7 @@ type Attachment = { readonly name: string; readonly file: File } & (
   | { readonly kind: "file"; uploadedId?: string }
 );
 type Draft = {
+  returned?: string[];
   text: string; mode: Mode; attachments: Attachment[]; reading: boolean; error: string;
   commandMode: boolean; commandText: string; commandError: string; commandStatus?: { readonly message: string; readonly temporary: true; readonly discard?: true };
   commandAdmission?: { readonly text: string; readonly id: string };
@@ -781,6 +783,7 @@ function leaveCurrentView(): void {
   setComposeOptions(false);
   commandRequest?.abort();
   extensionPanel.reset();
+  if (returnedDialog.open) returnedDialog.close();
   if (promptLibrary.open) promptLibrary.close();
   if (commandDialog.open) commandDialog.close();
   if (branchModal.open && branchModal.dataset.sourceKind === "web") branchModal.close();
@@ -1504,6 +1507,10 @@ function renderView(): void {
   const commandMode = draft.commandMode;
   const commandInput = commandMode || composerCommand(draft.text);
   const primaryStop = view.running && (chosenMode === "prompt" || blocked || commandInput);
+  const count = draft.returned?.length ?? 0;
+  const returned = btn("returned-inputs");
+  returned.hidden = !count;
+  if (count) returned.textContent = tr("退回的消息 · ", "Unsent messages · ") + count;
   btn("stop").hidden = !view.running;
   btn("stop").disabled = !online || busy;
   btn("stop").classList.toggle("button--primary", primaryStop);
@@ -2467,6 +2474,25 @@ async function runBuiltin(view: View, command: BuiltinCommand, fail: (text: stri
   const action = (value: Action, label: string) => runAction(view, value, label, fail);
   const panel = panelCommands.find(([name]) => name === command.name)?.[1];
   if (panel) {
+    if (panel === "cwd") {
+      btn("session-path-trigger").click();
+      return dialog("session-path-dialog").open;
+    }
+    if (panel === "fresh") {
+      openChooser();
+      if (chooser.open && workspaces.includes(view.session.cwd)) sel("new-cwd").value = view.session.cwd;
+      return chooser.open;
+    }
+    if (panel === "appearance") {
+      const preferences = box("workspace-preferences");
+      if (!preferences.matches(":popover-open")) btn("preferences-button").click();
+      sel("theme").focus();
+      return preferences.matches(":popover-open");
+    }
+    if (panel === "shortcuts") {
+      await openCommandPicker(view, true);
+      return commandDialog.open;
+    }
     if (panel === "mention") {
       const draft = draftFor(id);
       if (!draft.commandMode) draft.text = "";
@@ -2661,7 +2687,15 @@ async function runAction(view: View, action: Action, label: string, onError: (te
   manager.setAttribute("aria-busy", "true");
   inspector.setAttribute("aria-busy", "true");
   try {
+    const generation = api.authGeneration;
     const data = await write(view, action);
+    if (action.action === "abort" && generation === api.authGeneration) {
+      const result = object(data.result);
+      const texts = list(result.returned).map(str).filter(Boolean);
+      const draft = draftFor(id);
+      if (texts.length) draft.returned = (draft.returned ?? []).concat(texts);
+      if (result.stopUnconfirmed) draft.error = tr("Codex 未确认停止，请检查运行状态。", "Codex did not confirm the stop. Check the turn status.");
+    }
     if (view !== current) return true;
     if (action.action === "compact" && object(data.result).success === false) {
       throw new Error(object(data.result).aborted ? tr("已取消", "Cancelled") : tr("原生压缩失败", "Native compaction failed"));
@@ -2847,7 +2881,7 @@ function renderManager(view: View): void {
   const auto = view.state.autoCompactionEnabled;
   if (typeof fast === "boolean") flags.append(row(fast ? tr("关闭快速模式", "Turn off fast mode") : tr("开启快速模式", "Turn on fast mode"),
     "fast", { action: "fast", enabled: !fast }));
-  if (typeof auto === "boolean") flags.append(row(auto ? tr("关闭自动压缩", "Turn off auto-compaction") : tr("开启自动压缩", "Turn on auto-compaction"),
+  if (typeof auto === "boolean") flags.append(row(auto ? tr("关闭 Web 自动压缩", "Turn off Web auto-compaction") : tr("开启 Web 自动压缩", "Turn on Web auto-compaction"),
     "auto", { action: "autoCompaction", enabled: !auto }));
   flags.hidden = !flags.childElementCount;
   const compactForm = el("form", "manage-inline");
@@ -3063,12 +3097,57 @@ async function executeExtension(view: View, action: Omit<ExtensionRun, "input"> 
   }
 }
 
-function appendToDraft(sessionId: string, text: string, focusComposer = true): boolean {
+function openReturnedInputs(): void {
+  const view = current;
+  if (!view) return;
+  const draft = draftFor(view.session.id);
+  const texts = draft.returned;
+  if (!texts?.length) return;
+  const slot = box("returned-list");
+  const error = box("returned-error");
+  const render = () => {
+    notice(error);
+    slot.replaceChildren(...texts.map((text, index) => {
+      const item = el("div", "stack stack--tight");
+      const preview = el("textarea");
+      preview.readOnly = true;
+      preview.rows = 3;
+      preview.value = text;
+      const remove = () => {
+        texts.splice(index, 1);
+        renderView();
+        if (!texts.length) returnedDialog.close();
+        else {
+          render();
+          slot.children[Math.min(index, texts.length - 1)]?.querySelector("button")?.focus();
+        }
+      };
+      const actions = el("div", "row");
+      actions.append(button(tr("追加到草稿", "Append to draft"), () => {
+        if (current !== view || !appendToDraft(view.session.id, composerCommand(text) ? " " + text : text, false)) {
+          notice(error, tr("当前草稿无法追加，请手动复制。", "Cannot append to this draft. Copy the text manually."));
+          return;
+        }
+        remove();
+        if (!returnedDialog.open) prompt.focus();
+      }), button(tr("丢弃", "Discard"), () => {
+        if (confirm(tr("丢弃这条退回的消息？", "Discard this unsent message?"))) remove();
+      }, "button--danger"));
+      item.append(field(tr("消息 ", "Message ") + (index + 1), preview), actions);
+      return item;
+    }));
+  };
+  render();
+  returnedDialog.showModal();
+}
+
+function appendToDraft(sessionId: string, text: string, focusComposer = true, prefix = false): boolean {
   const view = current;
   if (!extraSession(view) || view.session.id !== sessionId || sessionTransitionPending(sessionId) || prompt.disabled) return false;
   const draft = draftFor(sessionId);
   if (composerCommand(draft.text) || draft.text.length + text.length + 2 > 200_000) return false;
-  draft.text += draft.text ? `\n\n${text}` : text;
+  if (prefix) draft.text = text + draft.text;
+  else draft.text += draft.text ? `\n\n${text}` : text;
   saveComposerDraft(sessionId, draft.text);
   if (focusComposer && inspector.matches(":modal")) closeDetails(false);
   showCommandMode(view, false, focusComposer);
@@ -3727,7 +3806,7 @@ function showProvider(view: View, refresh: boolean): void {
     void loadOptions(view);
     renderView();
   }, text => {
-    if (current !== view || !appendToDraft(view.session.id, text, false)) {
+    if (current !== view || !appendToDraft(view.session.id, text, false, commandToken.test(text.trim()))) {
       notice(box("details-error"), tr("无法追加到当前草稿。", "Cannot append to the current draft."));
       return;
     }
@@ -3880,7 +3959,9 @@ function listen(): void {
   btn("new-sidebar").addEventListener("click", openChooser);
   form("new-form").addEventListener("submit", event => { event.preventDefault(); void createSession(); });
   const pathDialog = dialog("session-path-dialog");
-  for (const modal of [chooser, manager, commandDialog, promptLibrary, pathDialog]) {
+  btn("returned-inputs").addEventListener("click", openReturnedInputs);
+  returnedDialog.addEventListener("close", () => box("returned-list").replaceChildren());
+  for (const modal of [chooser, manager, commandDialog, promptLibrary, returnedDialog, pathDialog]) {
     for (const close of modal.querySelectorAll("[data-close]")) close.addEventListener("click", () => modal.close());
   }
   for (const owner of [commandDialog, manager, inspector]) extensionPanel.bind(owner);

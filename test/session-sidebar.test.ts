@@ -831,7 +831,7 @@ browserTest("session sidebar jumps from the narrow modal to the existing questio
     await wait(browser, `(() => {
       const metadata = document.querySelector("[data-question-metadata]");
       return metadata?.getClientRects().length &&
-        metadata.innerText.includes(new Date(${timing.deadlineAtMs}).toLocaleString());
+        metadata.innerText.includes(new Date(${timing.deadlineAtMs}).toLocaleString(document.documentElement.lang));
     })()`);
     expect(await browser.evaluate(`document.querySelector('form[data-method=question] textarea').value`)).toBe("问题草稿");
     setSnapshot({});
@@ -877,7 +877,7 @@ browserTest("a held session snapshot cannot resurrect settled forms or rewind li
     await wait(browser, `document.querySelector("#messages").textContent.includes(${JSON.stringify(marker.content)})`);
     expect(await browser.evaluate(`${questions}.map(form => [
       form.querySelector(".request-title").textContent,
-      form.querySelector("[data-question-metadata]").innerText.includes(new Date(${deadlineAtMs}).toLocaleString()),
+      form.querySelector("[data-question-metadata]").innerText.includes(new Date(${deadlineAtMs}).toLocaleString(document.documentElement.lang)),
       form.querySelector("textarea").value
     ])`)).toEqual([[pending.title, true, "保留答复"]]);
     expect(await count()).toBe("Agent 提问 · 1");

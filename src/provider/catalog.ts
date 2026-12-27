@@ -1,7 +1,11 @@
+import { createHmac, randomBytes } from "node:crypto";
+import { lstat, realpath } from "node:fs/promises";
+import { basename, isAbsolute, join, normalize, sep } from "node:path";
+import { invocationFor } from "../commands.ts";
 import { array, pick, record, WebError, type WireObject } from "../protocol.ts";
 import { invalidReply, type Rpc } from "./rpc.ts";
 import { str } from "./projection.ts";
-import { catalogText } from "./resources.ts";
+import { bounded, catalogText } from "./resources.ts";
 import type { Account } from "./account.ts";
 import type { ProviderOptions, ProviderSettings } from "./controls.ts";
 
@@ -23,7 +27,9 @@ const mcpStatuses = new Map([
   ["failed", "degraded"], ["cancelled", "suspended"], ["disabled", "disabled"],
 ]);
 
-type Skill = { name: string; enabled: boolean; description: string; path: string; pluginId: string };
+type Skill = { name: string; enabled: boolean; description: string; details: string; displayName?: string;
+  path: string; pluginId: string; scope: string };
+const skillChanged = () => new WebError(409, "skill_unavailable", "技能或配置已变化，请刷新后重试。");
 type Cache<T> = { expires: number; data: Promise<T> };
 export type PlanSource = NonNullable<ProviderOptions["updatePlanSource"]>;
 const planKey = "tools.update_plan.enabled";
@@ -32,6 +38,8 @@ export const planOverride = (source: PlanSource) => source === "web" ? { config:
 export class Catalog {
   readonly #models = new Map<string, Cache<Model[]>>();
   readonly #skills = new Map<string, Cache<Skill[]>>();
+  readonly #skillKey = randomBytes(32);
+  skillProfile?: { directory: string; home?: string };
 
   constructor(readonly rpc: Rpc, readonly identity: Account) {}
 
@@ -70,6 +78,48 @@ export class Catalog {
     return rows;
   }
 
+  async configuration(kind: "providers" | "experimental" | "profiles" | "layers", threadId: string, cwd: string, selected: string) {
+    if (kind === "layers") {
+      const { layers } = await this.rpc.request("config/read", { cwd, includeLayers: true, excludeOrigins: true }, 5000);
+      if (!Array.isArray(layers)) throw invalidReply();
+      // Layer contents, paths and disabled reasons can contain credentials. Expose only known headings.
+      const sources = ["user", "project", "system", "sessionFlags", "mdm", "enterpriseManaged",
+        "packagedDefaults", "legacyManagedConfigTomlFromFile", "legacyManagedConfigTomlFromMdm"];
+      const headings = ["model", "model_provider", "model_reasoning_effort", "approval_policy", "sandbox_mode",
+        "permissions", "sandbox_workspace_write", "mcp_servers", "plugins", "skills", "hooks", "tools", "features", "memories"];
+      return bounded(layers.map(record).map(layer => {
+        const type = str(record(layer.name).type);
+        const config = record(layer.config);
+        return { name: sources.includes(type) ? type : "other", enabled: layer.disabledReason == null,
+          description: headings.filter(key => Object.hasOwn(config, key)).join(" · ") };
+      }));
+    }
+    if (kind === "providers") {
+      const response = await this.rpc.request("modelProvider/list", {}, 5000);
+      if (!Array.isArray(response.data)) throw invalidReply();
+      return bounded(response.data.map(record).flatMap(row => {
+        const name = catalogText(row.name) || catalogText(row.id);
+        const type = str(record(row.settings).type);
+        if (!name || !str(row.id)) return [];
+        return [{ name, active: row.id === selected, preferred: row.id === response.defaultProviderId,
+          type: ["openai", "customGateway", "bedrock", "gcp"].includes(type) ? type : undefined }];
+      }));
+    }
+    if (kind === "profiles") {
+      const rows = await this.#pages("permissionProfile/list", { cwd });
+      return bounded(rows.filter(row => catalogText(row.id) && typeof row.allowed === "boolean").map(row => ({
+        name: catalogText(row.id), allowed: row.allowed === true, description: catalogText(row.description, 420) || undefined,
+      })));
+    }
+    const rows = await this.#pages("experimentalFeature/list", { threadId });
+    return bounded(rows.filter(row => ["beta", "underDevelopment"].includes(str(row.stage)) &&
+      catalogText(row.name) && typeof row.enabled === "boolean").map(row => ({
+      name: catalogText(row.displayName) || catalogText(row.name), key: catalogText(row.name),
+      description: catalogText(row.description, 420) || undefined, beta: row.stage === "beta", enabled: row.enabled === true,
+      defaultEnabled: typeof row.defaultEnabled === "boolean" ? row.defaultEnabled : undefined,
+    })).sort((a, b) => Number(b.beta) - Number(a.beta) || Number(b.enabled) - Number(a.enabled)), false, 256);
+  }
+
   models(provider: string) {
     const cached = this.#models.get(provider);
     if (cached && cached.expires > Date.now()) return cached.data;
@@ -82,17 +132,20 @@ export class Catalog {
 
   refresh() { this.#skills.clear(); this.#models.clear(); }
 
-  #allSkills(cwd: string) {
+  #allSkills(cwd: string, forceReload = false) {
     const cached = this.#skills.get(cwd);
-    if (cached && cached.expires > Date.now()) return cached.data;
-    const data = this.rpc.request("skills/list", { cwds: [cwd] }, 4000).then(result => {
+    if (!forceReload && cached && cached.expires > Date.now()) return cached.data;
+    const data = this.rpc.request("skills/list", { cwds: [cwd], forceReload }, 8000).then(result => {
       const row = array(result.data).map(record).find(entry => entry.cwd === cwd);
       if (!Array.isArray(row?.skills)) throw invalidReply();
       return row.skills.map(record).flatMap(skill => {
         const name = str(skill.name), path = str(skill.path);
-        const description = str(skill.shortDescription) || str(skill.description);
         if (!name || name !== catalogText(name) || !path || typeof skill.enabled !== "boolean") return [];
-        return [{ name, path, description: catalogText(description, 2000), enabled: skill.enabled, pluginId: str(skill.pluginId) }];
+        const info = record(skill.interface), details = catalogText(skill.description, 2000);
+        const description = catalogText(info.shortDescription, 440) || catalogText(skill.shortDescription, 440) || details;
+        const scope = ["user", "repo", "system", "admin"].includes(str(skill.scope)) ? str(skill.scope) : "unknown";
+        return [{ name, path, description, details, displayName: catalogText(info.displayName) || undefined,
+          enabled: skill.enabled, pluginId: str(skill.pluginId), scope }];
       });
     });
     if (this.#skills.size >= 64) this.#skills.delete(this.#skills.keys().next().value!);
@@ -104,6 +157,63 @@ export class Catalog {
   async skills(cwd: string, disabled?: string[]) {
     const rows = await this.#allSkills(cwd);
     return disabled?.length ? rows.map(row => disabled.includes(row.pluginId) ? { ...row, enabled: false } : row) : rows;
+  }
+
+  #skillId(route: string, cwd: string, skill: Skill) {
+    const profile = this.skillProfile;
+    const { path, scope, pluginId } = skill;
+    if (!profile || this.rpc.socket || !isAbsolute(path) || normalize(path) !== path ||
+        basename(path) !== "SKILL.md" || /[\p{Cc}\p{Cf}]/u.test(path)) return;
+    const under = (root: string, ...parts: string[]) => path.startsWith(join(root, ...parts) + sep);
+    const allowed = pluginId ? scope === "user" && under(profile.directory, "plugins", "cache") :
+      scope === "repo" ? under(cwd, ".agents", "skills") || under(cwd, ".codex", "skills") :
+      scope === "system" ? under(profile.directory, "skills", ".system") :
+      scope === "user" && (under(profile.directory, "skills") || profile.home && under(profile.home, ".agents", "skills"));
+    if (allowed) return createHmac("sha256", this.#skillKey).update(JSON.stringify([route, cwd, skill])).digest("hex");
+  }
+
+  async skillOptions(cwd: string, disabled?: string[], route?: string, offset = 0) {
+    const rows = await this.#allSkills(cwd);
+    const limit = 256;
+    const names = new Map<string, number>();
+    for (const row of rows) names.set(row.name, (names.get(row.name) ?? 0) + 1);
+    const page = rows.slice(offset, offset + limit).map(skill => {
+      const { name, displayName, details, description, pluginId } = skill;
+      const available = !pluginId || disabled && !disabled.includes(pluginId);
+      const enabled = skill.enabled && !disabled?.includes(pluginId);
+      return { name, displayName, description: details || description, scope: pluginId ? "plugin" : skill.scope, enabled,
+        ...(route && available && names.get(name) === 1 && { id: this.#skillId(route, cwd, skill) }),
+        ...(enabled && names.get(name) === 1 && { invocation: invocationFor("skill:" + name, "skill") }) };
+    });
+    return { skills: bounded(page, false, limit).items, skillCount: rows.length };
+  }
+
+  async toggleSkill(cwd: string, route: string, id: string, enabled: boolean, disabled?: string[]) {
+    const profile = this.skillProfile;
+    if (!profile || this.rpc.socket) throw skillChanged();
+    const rows = await this.#allSkills(cwd, true);
+    const skill = rows.find(item => this.#skillId(route, cwd, item) === id);
+    if (!skill || skill.enabled === enabled || (skill.pluginId && (!disabled || disabled.includes(skill.pluginId))) ||
+        rows.some(row => row !== skill && (row.name === skill.name || row.path === skill.path))) throw skillChanged();
+    // Native writes canonicalize the selector and can follow a linked config file.
+    const file = await lstat(join(profile.directory, "config.toml")).catch(error => {
+      if (error.code !== "ENOENT") throw skillChanged();
+    });
+    if ((file && (!file.isFile() || file.nlink !== 1)) || await realpath(profile.directory).catch(() => "") !== profile.directory ||
+        await realpath(skill.path).catch(() => "") !== skill.path) throw skillChanged();
+    if (enabled) {
+      const { config } = await this.rpc.request("config/read", { cwd, includeLayers: false, excludeOrigins: true }, 4000);
+      const rules = array(record(record(config).skills).config).map(record);
+      if (rules.some(rule => rule.name === skill.name) || !rules.some(rule => rule.path === skill.path && rule.enabled === false)) {
+        throw new WebError(409, "skill_policy", "请在 Codex 中核对同名技能或受管设置。");
+      }
+    }
+    const reply = await this.rpc.request("skills/config/write", { path: skill.path, enabled }, 8000);
+    const after = await this.#allSkills(cwd, true).catch(() => []);
+    if (reply.effectiveEnabled !== enabled || !after.some(row => row.path === skill.path && row.name === skill.name && row.enabled === enabled)) {
+      throw new WebError(409, "skill_unconfirmed", "已请求修改配置，但未确认技能状态。请刷新后检查原生设置。");
+    }
+    return { ok: true };
   }
 
   async commands(cwd: string, disabled?: string[]) {

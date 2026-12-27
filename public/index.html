@@ -284,6 +284,7 @@
       </button>
       <section class="composer-shell" id="composer-shell" aria-label="消息输入" data-en-aria-label="Message composer" hidden>
         <form id="composer" class="composer stack stack--tight">
+          <button type="button" class="button button--quiet small" id="returned-inputs" aria-controls="returned-dialog" aria-haspopup="dialog" hidden></button>
           <p id="compose-error" class="notice error small" role="alert" hidden></p>
           <p id="composer-mode-error" class="small error" role="alert" hidden></p>
           <p id="extension-notice" class="notice small" role="status" hidden></p>
@@ -710,6 +711,17 @@ codex app-server --listen "unix://$HOME/.local/run/codex-web/shared.sock"</code>
         </footer>
       </div>
     </dialog>
+  </dialog>
+  <dialog id="returned-dialog" aria-labelledby="returned-title">
+    <div class="stack">
+      <header class="row row--between">
+        <h2 id="returned-title" data-en="Unsent messages">退回的消息</h2>
+        <button type="button" class="button button--quiet" data-close data-en="Close" autofocus>关闭</button>
+      </header>
+      <p class="small muted" data-en="Codex removed these texts from the queue when you stopped the turn. They stay in this tab until reload. Reattach any images before sending.">停止本轮后，Codex 已从队列移除这些文字。刷新页面后无法找回，图片需重新添加。</p>
+      <div class="stack" id="returned-list"></div>
+      <p class="small error" role="alert" id="returned-error" hidden></p>
+    </div>
   </dialog>
   <dialog id="prompt-library-dialog" aria-labelledby="prompt-library-title">
     <div class="stack">

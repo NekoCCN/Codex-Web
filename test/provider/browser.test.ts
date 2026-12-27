@@ -72,7 +72,7 @@ async function open(browser: Bun.WebView, app: App, screen: Screen, session?: st
   browser.addEventListener("Page.javascriptDialogOpening", event => {
     const { data } = event as unknown as MessageEvent<{ type: string; message: string }>;
     confirmations.push(data.message);
-    const known = /退出当前 Codex 账号|Sign out of Codex|清除当前会话的目标|Clear the goal|移除这条排队输入|Remove this queued message|切换至 账号|Switch to Account|添加账号|Add an account/u.test(data.message);
+    const known = /退出当前 Codex 账号|Sign out of Codex|清除当前会话的目标|Clear the goal|移除这条排队输入|Remove this queued message|切换至 账号|Switch to Account|添加账号|Add an account|写入 Codex 用户配置|Updates the Codex profile/u.test(data.message);
     void browser.cdp("Page.handleJavaScriptDialog", { accept: data.type === "confirm" && known && decisions.shift() === true });
   });
   const query = (selector: string) => "document.querySelector(" + quote(selector) + ")";
@@ -246,6 +246,70 @@ async function initialSession(f: Fixture, app: App) {
   await answer("Seed complete");
   return { id, path, send, answer, saved };
 }
+
+for (const screen of [desktop, compact]) native("Chromium filters, confirms and reverses native skill settings at " + screen.width + "px", async () => {
+  await fixture(undefined, async (f, app) => {
+    const { id, saved } = await initialSession(f, app);
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, id);
+    const { label, section } = ui;
+    await ui.expand("resources");
+    await ui.expand("skills");
+    const search = section("skills") + " input";
+    await ui.fill(search, "nonexistent");
+    await ui.contains(section("skills"), label("匹配技能 · 0", "Matching skills · 0"));
+    await ui.fill(search, "FIXTURE");
+    await ui.contains(section("skills"), label("匹配技能 · 1", "Matching skills · 1"));
+    const key = "skill-fixture:demo", controls = section(key) + " button";
+    await ui.expand(key);
+    await ui.contains(section(key), label("影响共用该配置的所有会话和终端", "all sessions and terminals"));
+    await ui.fits();
+    const active = (expected: boolean) => saved("skill", state => array(state.skills).map(record)
+      .some(row => row.name === "fixture:demo" && row.enabled === expected));
+    ui.decisions.push(false, true, true);
+    const disable = label("在配置中停用", "Disable in profile");
+    await ui.click(controls, disable);
+    await eventually("decline", async () => ui.confirmations.length === 1 ? true : undefined);
+    await active(true);
+    await ui.click(controls, disable);
+    const enable = label("在配置中启用", "Enable in profile");
+    await ui.contains(section(key), enable);
+    await active(false);
+    expect(await browser.evaluate(ui.query(search) + ".value")).toBe("FIXTURE");
+    await ui.fits();
+    await ui.click(controls, enable);
+    await ui.contains(section(key), disable);
+    await active(true);
+    await ui.click(controls, label("加入草稿", "Add to draft"));
+    await ui.wait(ui.query("#prompt") + ".value==='$fixture:demo '");
+    expect(ui.confirmations).toHaveLength(3);
+    expect(f.requests).toHaveLength(1);
+    await ui.fits("#messages");
+  }, true);
+}, 30_000);
+
+native("A narrow skill search includes subsequent pages without losing the filter", async () => {
+  await fixture(undefined, async (f, app) => {
+    for (let i = 0; i < 258; i++) {
+      const name = "example-" + String(i).padStart(3, "0");
+      await Bun.write(join(f.cwd, ".agents", "skills", name, "SKILL.md"), "---\nname: " + name + "\ndescription: Example\n---\nTest");
+    }
+    const { id } = await initialSession(f, app);
+    await using browser = launch(phone);
+    const ui = await open(browser, app, phone, id);
+    await ui.expand("resources");
+    await ui.expand("skills");
+    const skills = ui.section("skills");
+    await ui.fill(skills + " input", "example-257");
+    await ui.contains(skills, "匹配技能 · 0");
+    await ui.click(skills + " > .fold-body > button");
+    await ui.contains(skills, "匹配技能 · 1");
+    await ui.expand("skill-example-257");
+    await ui.fits();
+    await ui.click(ui.section("skill-example-257") + " button", "加入草稿");
+    await ui.wait(ui.query("#prompt") + ".value==='$example-257 '");
+  });
+}, 30_000);
 
 native("Chromium completes a namespaced plugin skill and submits it to Codex at 320px", async () => {
   await fixture(undefined, async (f, app) => {
@@ -549,3 +613,44 @@ chromium("A device code times out even if no completion event or manual refresh 
     await ui.fits();
   });
 }, 30_000);
+
+test.skipIf(disabled || !Bun.which("codex") || !Bun.which("git"))("Narrow Codex displays Git preview and restores a stopped follow-up into an existing draft", async () => {
+  await fixture(undefined, async (f, app) => {
+    const name = "文件名".repeat(16) + ".md";
+    const git = (...args: string[]) => {
+      expect(Bun.spawnSync(["git", ...args], {
+        cwd: f.cwd, env: { HOME: f.root, PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1" },
+      }).exitCode).toBe(0);
+    };
+    git("init", "-q");
+    await Bun.write(join(f.cwd, name), "Initial text\n");
+    git("add", "--", name);
+    await Bun.write(join(f.cwd, name), "Updated text\n");
+    const { id, send } = await initialSession(f, app);
+    await using browser = launch(compact);
+    const ui = await open(browser, app, compact, id);
+    await ui.expand("diff");
+    const root = ui.section("diff");
+    await ui.wait(ui.query(root + " select") + "?.options.length===2");
+    await ui.chooseLast(root + " select", name);
+    await ui.contains(root, "+Updated text");
+    await ui.contains(root, "+Initial text");
+    await ui.fits();
+    await ui.click("#details-dialog [data-close]");
+    const gate = Promise.withResolvers<string>();
+    try {
+      f.replies.push(gate.promise);
+      const first = f.next("request");
+      const reply = await send("hold");
+      await first;
+      await send("queued prompt", { mode: "follow_up", expectedTurnId: record(reply.result).turnId });
+      await ui.fill("#prompt", "keep draft");
+      await ui.click("#stop");
+      await ui.click("#returned-inputs");
+      await ui.fits("#returned-dialog");
+      await ui.click("#returned-list button", "追加到草稿");
+      await ui.wait(ui.query("#prompt") + ".value==='keep draft\\n\\nqueued prompt'");
+      expect(f.requests).toHaveLength(2);
+    } finally { gate.resolve("done"); }
+  });
+}, 35_000);

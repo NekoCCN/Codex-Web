@@ -15,6 +15,8 @@ native("real workspace references, editable prompt library and local MCP, plugin
   const f = await loopback();
   try {
     await setupResources(f);
+    if (Bun.which("git")) expect(Bun.spawnSync(["git", "init", "-q"], { cwd: f.cwd,
+      env: { HOME: f.root, PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1" } }).exitCode).toBe(0);
     await mkdir(join(f.cwd, "src"));
     await writeFile(join(f.cwd, "src", "hello 文件.md"), "File body must stay private");
     const app = await http(f);
@@ -63,6 +65,44 @@ native("real workspace references, editable prompt library and local MCP, plugin
       };
       await click('.session-link[data-session="' + id + '"]');
       await wait(query("#prompt-library-button") + "?.getClientRects().length");
+      const command = async (name: string) => {
+        await fill("#prompt", "/" + name);
+        await click("#send-command");
+        await wait(query("#prompt") + ".value===''");
+      };
+      await command("pwd");
+      expect(await page.evaluate(query("#session-path-full") + ".textContent")).toBe(f.cwd);
+      await click("#session-path-dialog [data-close]");
+      await command("clear");
+      await wait(query("#new-dialog") + ".open");
+      await click("#new-dialog [data-close]");
+      await command("init");
+      await click('[data-panel="brief"] button', "Draft AGENTS.md request");
+      await wait(query("#prompt") + ".value.includes('AGENTS.md')");
+      await command("recap");
+      await click('[data-panel="brief"] button', "Draft recap request");
+      await wait(query("#prompt") + ".value.includes('recap')");
+      for (const name of ["experimental", "providers", "profiles"]) {
+        await command(name);
+        await wait(query("[data-panel=" + name + "][open] h4") + "?.getClientRects().length");
+      }
+      await command("debug-config");
+      await wait(query("[data-panel=layers][open]") + "?.innerText.includes('model_provider')");
+      expect(f.requests.length).toBe(0);
+      await command("theme");
+      expect(await page.evaluate("document.activeElement.id")).toBe("theme");
+      await page.press("Escape");
+      await command("keybindings");
+      expect(await page.evaluate(query("#command-shortcuts") + ".open")).toBe(true);
+      await click("#command-dialog [data-close]");
+      if (Bun.which("git")) {
+        await command("diff");
+        const changes = "[data-panel=diff][open]";
+        const picker = query(changes + " select");
+        await wait(picker + "?.options.length > 1");
+        await page.evaluate("(() => {" + picker + ".value='src/hello 文件.md';" + picker + ".dispatchEvent(new Event('change'))})()");
+        await wait(query(changes) + ".innerText.includes('File body must stay private')");
+      }
       await fill("#prompt", "Check @hello");
       await wait(query("#inline-commands:not([hidden])") + "?.innerText.includes('hello 文件.md')");
       await page.press("ArrowDown");
@@ -87,12 +127,17 @@ native("real workspace references, editable prompt library and local MCP, plugin
       await wait(query("#prompt") + ".value==='Check updated code' && document.activeElement.id==='prompt'");
       expect(f.requests.length).toBe(0);
       await click("#runtime-open-native");
-      const section = (name: string) => "[data-panel=" + name + "]";
+      const section = (name: string) => '[data-panel="' + name + '"]';
       const expand = async (name: string) => {
         await wait(query(section(name)) + "?.isConnected");
         if (!await page.evaluate(query(section(name)) + ".open")) await click(section(name) + " > summary");
       };
       await expand("resources");
+      await expand("skills");
+      await expand("skill-fixture:demo");
+      await click('[data-panel="skill-fixture:demo"] button', "Add to draft");
+      expect(await page.evaluate(query("#prompt") + ".value")).toBe("$fixture:demo Check updated code");
+      expect(f.requests.length).toBe(0);
       await expand("mcp");
       await wait(query(section("mcp")) + ".textContent.includes('lookup_demo')");
       expect(await page.evaluate(query(section("mcp")) + ".textContent")).toContain("Demo data");

@@ -60,6 +60,8 @@ export class Harness {
       return { sessionId, state };
     }
     const id = String(fields.sessionId);
+    if (type === "get_child_permissions" && (this.children.has(id) || id === "parent" || id === "other")) return { mode: "plan" };
+    if (type === "inherit_permissions" && this.children.has(id)) return record(fields.permissions);
     if (type === "get_state" && id === "parent") return { ...this.root };
     if (type === "get_state" && id === "other") return { ...this.root, sessionId: "other", sessionFile: join(this.cwd, "other.jsonl") };
     const child = this.children.get(id);

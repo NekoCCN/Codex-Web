@@ -239,7 +239,7 @@ native("Interrupt clears the private queue and emits a single aborted settlement
     const started = await s.request("prompt", { message: "等待测试" });
     await request;
     await s.request("follow_up", { message: "这条不应执行", expectedTurnId: started.turnId });
-    await s.request("abort");
+    expect(await s.request("abort")).toEqual({ returned: ["这条不应执行"] });
   } finally { gate.resolve("中止后的响应应被忽略"); }
   expect(f.events.filter(frame => frame.type === "agent_settled")).toHaveLength(1);
   expect((await messages(s)).at(-1)).toMatchObject({ role: "assistant", stopReason: "aborted" });

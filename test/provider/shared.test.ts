@@ -71,6 +71,7 @@ unix("Two clients join an active native turn, receive both directions, and deliv
     const { peer, events } = other(f);
     try {
       expect(owner.state.shared).toBe(true);
+      await expect(owner.request("get_child_permissions")).rejects.toMatchObject({ code: "invalid_engine_reply" });
       const child = await f.open({ isChild: true });
       const waiting = f.next("request");
       f.replies.push(gate.promise);

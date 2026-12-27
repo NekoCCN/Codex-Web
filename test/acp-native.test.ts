@@ -177,6 +177,7 @@ browserTest("Agents opens the roster and only dispatches the selected raw model 
   expect(await run("[...document.querySelector('#acp-agent-model').options].map(x => x.value)")).toEqual(["", "provider/precise"]);
   await run("document.querySelector('#acp-agent-model').value='provider/precise'; document.querySelector('#acp-agent-prompt').value='Do the work'; control('Review run').click()");
   await wait("control('Confirm run')");
+  expect(await run("document.querySelector('.acp-review').innerText")).toContain("External ACP uses separate permissions");
   await capture("agent-confirm");
   expect(await run("calls.filter(c=>c.body.surface==='agent').length")).toBe(0);
   await run("control('Confirm run').click(); control('Confirm run')?.click()");
@@ -296,6 +297,7 @@ for (const [width, theme] of [[320, "dark"], [390, "light"]] as const) {
     await wait(`document.querySelector('#acp-agent-model option[value="native/vendor/override"]')`);
     await run(`document.querySelector('#acp-agent-model').value='native/vendor/override';
       document.querySelector('#acp-agent-prompt').value='Check the GUI'; control('Review run').click()`);
+    expect(await run("document.querySelector('.acp-review').innerText")).toContain("Finish local subtasks");
     expect(h.prompts).toHaveLength(0);
     expect(await run("document.querySelector('#details-scroll').scrollWidth <= document.querySelector('#details-scroll').clientWidth")).toBe(true);
     await run("control('Confirm run').click()");

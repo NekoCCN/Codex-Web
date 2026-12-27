@@ -41,6 +41,8 @@ const errors = new Map([
   ["session_changed", tr("会话已切换。", "The session changed.")],
   ["session_unavailable", tr("当前会话不可用。", "Current session unavailable.")],
   ["session_busy", availabilityText.busy],
+  ["child_permissions", tr("无法核对子任务权限。请使用独立 Codex、内建的只读或工作区沙箱及人工审批。",
+    "Cannot verify subtask permissions. Use standalone Codex, the built-in read-only or workspace sandbox, and manual approval.")],
   ["unknown_role", tr("角色已不可用。", "This role is no longer available.")],
   ["unknown_route", tr("路由已不可用。", "This route is no longer available.")],
   ["model_override_unsupported", tr("此路由只能继承模型。", "This route can only inherit its model.")],
@@ -501,7 +503,9 @@ function agentsRegion(host: HTMLElement, api: Port, completed: (surface: Dispatc
         const task = prompt.value.trim(), chosen = model.select.value;
         if (!validPrompt(task)) return tr("输入有效的任务说明。", "Enter a valid task prompt.");
         return { input: { ...dispatchSelection(row, chosen), prompt: task },
-          lines: [`${row.label} · ${modelText(chosen || row.defaultModel)}`] };
+          lines: [`${row.label} · ${modelText(chosen || row.defaultModel)}`, row.backend
+            ? tr("外部 ACP 使用独立权限，可能写入工作目录或运行命令。", "External ACP uses separate permissions and may write files or run commands.")
+            : tr("沿用当前会话的模式和权限。更改权限前请先结束本机子任务。", "Uses this session’s mode and permissions. Finish local subtasks before changing permissions.")] };
       });
       selected = { sync() { model.sync(); form.sync(); }, close() {
         model.close(); form.close(); detail.replaceChildren(); detail.remove(); opener.setAttribute("aria-expanded", "false");

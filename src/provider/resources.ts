@@ -27,12 +27,12 @@ function detail(row: WireObject, template = false): Detail | undefined {
   return { name, ...(description && { description }), ...(mimeType && { mimeType }), ...(template && { template: true }) };
 }
 
-function bounded<T>(items: T[], clipped = false) {
+export function bounded<T>(items: T[], clipped = false, maxItems = tooMany) {
   let left = bytes;
   const rows: T[] = [];
   for (const row of items) {
     left -= Buffer.byteLength(JSON.stringify(row)) + 1;
-    if (left < 0 || rows.length === tooMany) break;
+    if (left < 0 || rows.length === maxItems) break;
     rows.push(row);
   }
   return { items: rows, truncated: clipped || rows.length !== items.length };

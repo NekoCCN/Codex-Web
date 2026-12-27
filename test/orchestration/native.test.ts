@@ -3,6 +3,7 @@ import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { WebError, record } from "../../src/protocol.ts";
 import { WEB_ACP_RPC } from "../../src/web-acp.ts";
+import { WEB_EXTRA_RPC } from "../../src/web-extra-management.ts";
 import { Harness, rows, waitFor } from "./harness.ts";
 
 test("native dispatch works without a manifest and hot role edits survive a restart", async () => {
@@ -208,6 +209,40 @@ test("a changed workspace or rejected model never prompts and shutdown marks in-
   await h.restart();
   expect((await h.tasks())[0]?.status).toBe("interrupted");
   expect(h.prompts).toHaveLength(1);
+});
+
+test("native jobs reject unverified permissions, stale parents and permission changes during execution", async () => {
+  await using h = await Harness.start();
+  h.before = async type => type === "get_child_permissions" ? {} : undefined;
+  await expect(h.dispatch()).rejects.toThrow("child_permissions");
+  expect(await h.tasks()).toEqual([]);
+  h.before = async type => type === "inherit_permissions" ? { mode: "unexpected" } : undefined;
+  await h.dispatch();
+  await waitFor(async () => (await h.tasks())[0]?.status === "error");
+  let changed = false;
+  h.before = async type => {
+    if (type === "open_session") changed = true;
+    return changed && type === "get_child_permissions" ? { mode: "changed" } : undefined;
+  };
+  await h.dispatch();
+  await waitFor(async () => (await h.tasks()).every(row => row.status === "error"));
+  h.before = async (type, fields) => type === "get_child_permissions" && fields.sessionId !== "parent"
+    ? { mode: "changed" } : undefined;
+  await h.dispatch();
+  await waitFor(async () => (await h.tasks()).every(row => row.status === "error"));
+  expect(h.prompts).toHaveLength(0);
+  expect(h.children.size).toBe(0);
+  h.before = undefined;
+  await h.dispatch();
+  await waitFor(() => h.prompts.length);
+  const change = { sessionId: "parent", name: WEB_EXTRA_RPC, data: { surface: "mode", input: { value: "default" } } };
+  await expect(h.engine.request("extension_request", change)).rejects.toMatchObject({ code: "session_busy" });
+  await expect(h.engine.request("provider_configure", { sessionId: "parent", sandbox: "readOnly" }))
+    .rejects.toMatchObject({ code: "session_busy" });
+  expect(await h.engine.request("extension_request", { ...change, sessionId: "other" })).toBeUndefined();
+  h.finish(0, "done");
+  await waitFor(async () => (await h.tasks()).some(row => row.status === "completed"));
+  expect(await h.engine.request("extension_request", change)).toBeUndefined();
 });
 
 test("unsafe saved state and a browser-supplied launch spec are refused", async () => {

@@ -25,6 +25,7 @@ export class Provider {
   readonly #tools: ReturnType<typeof webTools>;
   readonly #controller = new AbortController();
   #mutations = 0;
+  #changingSkill = false;
   #boot?: Promise<WireObject>;
 
   constructor(command: readonly [string, ...string[]], cwd: string, readonly onEvent: (frame: WireObject) => void,
@@ -40,6 +41,9 @@ export class Provider {
       this.onEvent({ type: "codex_account_changed" });
     }, () => !this.#mutations && !this.#opening.size && [...this.#sessions.values()].every(s => s.idle && !s.closing));
     this.#catalog = new Catalog(this.#rpc, account);
+    if (!this.#rpc.socket && env.CODEX_HOME && isAbsolute(env.CODEX_HOME)) {
+      this.#catalog.skillProfile = { directory: env.CODEX_HOME, home: env.HOME || env.USERPROFILE };
+    }
   }
 
   async #initialize() {
@@ -50,6 +54,7 @@ export class Provider {
       capabilities: { experimentalApi: true, requiredHumanApproval: true, ...(!socket && { explicitGatewayOauth: true }) },
     }, 12_000);
     if (!str(welcome.userAgent)) throw invalidReply();
+    if (this.#catalog.skillProfile?.directory !== welcome.codexHome) this.#catalog.skillProfile = undefined;
     if (socket) {
       try { socket.verifyProfile(welcome.codexHome); }
       catch (error) { await this.#rpc.stop(); throw error; }
@@ -97,6 +102,7 @@ export class Provider {
         : existing
           ? await this.#rpc.request("thread/resume", { threadId: existing, excludeTurns: true, ...planOverride(planSource) }, 60_000)
           : await this.#rpc.request("thread/start", { cwd, ephemeral: child, ...planOverride(planSource),
+            ...(child && { sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user" }),
             ...(!child && this.#tools.size ? { dynamicTools: toolSpecs(this.#tools) } : {}) }, 60_000);
       const thread = checkThread(started.thread, cwd, existing);
       if (this.#byThread.has(thread.id)) throw busy();
@@ -186,9 +192,23 @@ export class Provider {
     if (write && this.#catalog.identity.switching) {
       throw new WebError(409, "account_busy", "Codex 账号正在切换。请先完成或取消授权。");
     }
+    if (write && this.#changingSkill) throw busy();
+    const skill = type === "provider_action" && fields.action === "skill_toggle";
+    if (skill) {
+      if (this.#mutations || [...this.#sessions.values()].some(session => !session.idle || session.closing)) {
+        throw new WebError(409, "skill_busy", "技能配置影响所有会话，请等待回合、审批和队列结束后重试。");
+      }
+      this.#changingSkill = true;
+    }
     if (write) this.#mutations++;
     try { return await this.#request(type, fields, timeout, protocol); }
-    finally { if (write) this.#mutations--; }
+    finally {
+      if (write) this.#mutations--;
+      if (skill) {
+        this.#changingSkill = false;
+        this.#receive("skills/changed", {});
+      }
+    }
   }
 
   async #request(type: string, fields: WireObject, timeout: number, protocol: WireObject): Promise<WireObject> {

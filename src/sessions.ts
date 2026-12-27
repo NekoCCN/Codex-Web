@@ -1565,7 +1565,7 @@ export class Sessions {
     check();
     const write = method !== "provider_options" && !(method === "provider_action" && ["resources", "plugin_read", "export_markdown"].includes(String(fields.action)));
     if (write && (this.#extensionCommands.has(id) || this.#modelWrites.has(id))) throw extensionBusy();
-    if (write && (method === "provider_configure" || ["review", "plugin_toggle"].includes(String(fields.action)))) {
+    if (write && (method === "provider_configure" || ["review", "plugin_toggle", "skill_toggle"].includes(String(fields.action)))) {
       if (live.running || row.archived || this.#actionWrites.has(live)) throw extensionBusy();
     }
     const pending = this.engine.requestExisting(method, { ...fields, sessionId: live.route }, 60_000);
@@ -1918,7 +1918,17 @@ export class Sessions {
         await this.#persist(id, previous => ({ ...(previous ?? row), updatedAt: Date.now() }));
         break;
       }
-      case "abort": await request("abort"); break;
+      case "abort": {
+        const receipt = await request("abort");
+        // Stopping remains possible after workspace access is revoked. Reading queued text does not.
+        if (Array.isArray(receipt.returned) && receipt.returned.length) {
+          await this.#requireRowWorkspace(row);
+          check();
+          result = { returned: receipt.returned.filter(text => typeof text === "string" && text.length),
+            ...(receipt.stopUnconfirmed === true && { stopUnconfirmed: true }) };
+        }
+        break;
+      }
       case "rename":
         await request("set_session_name", { name: action.name });
         await this.#persist(id, previous => ({ ...(previous ?? row), name: action.name, autoTitle: undefined }));

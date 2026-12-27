@@ -24,6 +24,8 @@ export class WorkbenchPeer {
 
   async request(type: string, fields: WireObject = {}, timeout?: number, sink?: HistoryRowSink): Promise<WireObject> {
     if (this.#stopping) throw new WebError(503, "engine_unavailable", "引擎正在关闭。");
+    const operation = await this.#tasks.request(type, fields);
+    if (operation) return operation;
     if (type === "extension_request" && fields.name === WEB_EXTRA_RPC) {
       return this.#tools.manage(String(fields.sessionId), webExtraRequest.parse(fields.data));
     }
@@ -31,8 +33,6 @@ export class WorkbenchPeer {
       const { useLibrary, ...input } = fields;
       return this.#tools.prompt(input, timeout);
     }
-    const operation = await this.#tasks.request(type, fields);
-    if (operation) return operation;
     const native: { request(type: string, fields: WireObject, timeout?: number, sink?: HistoryRowSink): Promise<WireObject> } = this.#native;
     const result = await native.request(type, fields, timeout, sink);
     if (type === "get_state") return this.#tasks.augmentState(fields, result);

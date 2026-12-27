@@ -33,6 +33,7 @@ import { webAsset } from "./web-assets.ts";
 import { linkPagePath, linkReturn, loginPage } from "./web-login.ts";
 import { MAX_WORKSPACE_UPLOAD_BYTES, WorkspaceAccess, workspacePlatform } from "./workspace-access.ts";
 import { sameDirectoryIdentity } from "./cli-history-identity.ts";
+import { diffQuery, workspaceDiff } from "./workspace-diff.ts";
 import { fileQuery, workspaceFiles } from "./workspace-files.ts";
 import { downloadWorkspaceFile } from "./workspace-download.ts";
 import { WorkbenchState, workbenchMutation } from "./workbench-state.ts";
@@ -961,9 +962,18 @@ export async function startApp(settings: AppSettings) {
         }
         return await downloadWorkspaceFile(workspace, paths[0], request.headers);
       }
-      const route = /^\/api\/sessions\/([a-z0-9-]+)(?:\/(options|model-preview|details|queue|tree|branch-runtime|instructions|capabilities|activity|native-runtime|todo-history|workbench-status|actions|acp|extra|files|provider|provider-settings|provider-actions|branch-options|branches|handoff|last-assistant|transcript(?:\/content)?))?$/i.exec(pathname);
+      const route = /^\/api\/sessions\/([a-z0-9-]+)(?:\/(options|model-preview|details|queue|tree|branch-runtime|instructions|capabilities|activity|native-runtime|todo-history|workbench-status|actions|acp|extra|files|changes|provider|provider-settings|provider-actions|branch-options|branches|handoff|last-assistant|transcript(?:\/content)?))?$/i.exec(pathname);
       if (route) {
         const id = sessionKey.parse(route[1]);
+        if (settings.nativeProvider && route[2] === "changes") {
+          if (request.method !== "POST") throw new WebError(405, "method_refused", "此 HTTP 方法不可用。");
+          if (searchParams.size) throw new WebError(400, "invalid_request", "请求参数不正确。");
+          const { path } = diffQuery.parse(await payload(request, 16_384));
+          const cwd = await sessions.downloadWorkspace(id);
+          const result = await workspaceDiff(cwd, path, AbortSignal.any([request.signal, AbortSignal.timeout(12_000)]));
+          if (cwd !== await sessions.downloadWorkspace(id)) throw new WebError(409, "session_changed", "会话已切换。");
+          return jsonWithin(result, 4 * 1024 * 1024) ?? apiJson(result);
+        }
         if (settings.nativeProvider && request.method === "POST" && route[2] === "files") {
           const { query } = fileQuery.parse(await payload(request, 2048));
           const cwd = await sessions.downloadWorkspace(id);
@@ -976,16 +986,24 @@ export async function startApp(settings: AppSettings) {
         if (settings.nativeProvider && route[2]?.startsWith("provider")) {
           if (searchParams.size) throw new WebError(400, "invalid_request", "请求参数不正确。");
           listener?.timeout(request, 65);
-          if (request.method === "GET" && route[2] === "provider") return json(await sessions.provider(id, "provider_options"));
+          if (request.method === "GET" && route[2] === "provider") {
+            const options = await sessions.provider(id, "provider_options", { directLocal: localRequest });
+            return jsonWithin(options, 4 * 1024 * 1024) ?? apiJson(options);
+          }
           if (request.method !== "POST" || route[2] === "provider") throw new WebError(405, "method_refused", "此 HTTP 方法不可用。");
           const input = await payload(request, MAX_JSON_BYTES);
           if (route[2] === "provider-settings") return json(await sessions.provider(id, "provider_configure", providerSettings.parse(input)));
           const action = providerControl.parse(input);
-          const toggle = String(action.action) === "plugin_toggle";
+          const toggle = action.action === "plugin_toggle" || action.action === "skill_toggle";
           if (toggle && (!localRequest || engine.capabilities.has("codex_shared"))) {
-            throw new WebError(403, "local_only", "插件切换仅限本机直连独立 Codex。");
+            throw new WebError(403, "local_only", "技能和插件切换仅限本机直连独立 Codex。");
           }
-          return json(await sessions.provider(id, "provider_action", { ...action, ...((toggle || String(action.action) === "resources") && { directLocal: localRequest }) }));
+          const result = await sessions.provider(id, "provider_action", { ...action, ...((toggle || String(action.action) === "resources") && { directLocal: localRequest }) });
+          // The provider bounds the Markdown body at 8 MiB before JSON escaping.
+          if (action.action === "export_markdown" && typeof result.markdown === "string" && Buffer.byteLength(result.markdown) <= 8 * 1024 * 1024) {
+            return Response.json({ markdown: result.markdown }, { headers });
+          }
+          return json(result);
         }
         if (route[2] === "acp" || route[2] === "extra") {
           if (request.method !== "POST") throw new WebError(405, "method_refused", "该 HTTP 方法不可用。");
@@ -1003,7 +1021,10 @@ export async function startApp(settings: AppSettings) {
           if (action.action === "navigate" && searchParams.size > 0) {
             throw new WebError(400, "invalid_request", "请求参数不正确。");
           }
-          return json(await sessions.action(id, action, sendFile?.store));
+          const receipt = await sessions.action(id, action, sendFile?.store);
+          // Removed queue text cannot be fetched again.
+          if (action.action === "abort" && Array.isArray(receipt.result.returned)) return Response.json(receipt, { headers });
+          return json(receipt);
         }
         if (request.method === "POST" && route[2] === "branches") {
           const result = await sessions.branchWeb(id, branchSelection.parse(await payload(request)));

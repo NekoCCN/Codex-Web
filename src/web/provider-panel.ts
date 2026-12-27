@@ -4,6 +4,7 @@ import { tr } from "./locale.ts";
 
 export type PanelActions = {
   cwd: string;
+  changes: (path?: string) => Promise<Wire>;
   inspect: (input: Wire) => Promise<Wire>;
   save: (settings: Wire) => void;
   run: (action: string, fields?: Wire) => void;
@@ -59,6 +60,7 @@ export function bindProviderPanel(api: Api, providerControls: (state: Wire, acti
     if (!owner || refresh.disabled) return;
     const path = sessionPath(owner.id) + "/provider";
     const opened = new Set([...body.querySelectorAll<HTMLDetailsElement>("details[open]")].map(item => item.dataset.panel));
+    const skillQuery = body.querySelector<HTMLInputElement>('[name="skill-search"]')?.value;
     const focused = document.activeElement;
     const fieldName = focused instanceof HTMLInputElement || focused instanceof HTMLSelectElement ? focused.name : "";
     const shouldFocus = body.contains(focused);
@@ -90,6 +92,7 @@ export function bindProviderPanel(api: Api, providerControls: (state: Wire, acti
       if (active !== owner) return;
       const actions: PanelActions = {
         cwd: owner.cwd,
+        changes: path => api.request(sessionPath(owner.id) + "/changes", { path }, AbortSignal.timeout(15_000)),
         inspect: input => api.request(path + "-actions", input, AbortSignal.timeout(30_000)),
         save: data => void load("settings", data),
         run: (action, fields) => void load("actions", { action, ...fields }),
@@ -98,11 +101,17 @@ export function bindProviderPanel(api: Api, providerControls: (state: Wire, acti
       const sections = providerControls(state, actions);
       const firstLoad = !body.childElementCount;
       body.replaceChildren(...sections);
+      const search = body.querySelector<HTMLInputElement>('[name="skill-search"]');
+      if (skillQuery && search) {
+        search.value = skillQuery;
+        search.dispatchEvent(new Event("input"));
+      }
       for (const part of body.querySelectorAll<HTMLDetailsElement>("details")) {
         part.open = opened.has(part.dataset.panel) || Boolean(focusPanel && (focusPanel === part.dataset.panel || part.querySelector('[data-panel="' + CSS.escape(focusPanel) + '"]')))
           || (firstLoad && !focusPanel && part === body.querySelector("details"));
       }
-      report(confirmed ? tr("操作已确认。", "Confirmed.") : "");
+      report(confirmed && input?.action === "skill_toggle" ? tr("技能配置已保存，请新建会话使用更改。", "Skill settings saved. Start a new session to apply changes.")
+        : confirmed ? tr("操作已确认。", "Confirmed.") : "");
     } catch (error) {
       if (active !== owner) return;
       report((confirmed ? tr("操作已确认，刷新失败。", "Confirmed. Refresh failed. ") : "") + errorText(error), true);

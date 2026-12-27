@@ -34,6 +34,8 @@ real("HTTP uses real threads, isolated settings, prompts, branch, handoff, resum
     expect(await api(path + "/provider-settings", { mode: "plan", summary: "concise", personality: "pragmatic" }))
       .toMatchObject({ changed: true });
     expect(await api(path + "/provider")).toMatchObject({ mode: "plan", summary: "concise", personality: "pragmatic" });
+    expect(await api(path + "/provider-settings", { mode: "plan", summary: "concise", personality: "pragmatic" }))
+      .toMatchObject({ changed: false });
     await api(path + "/provider-settings", { sandbox: "dangerFullAccess" }, 400);
     await api(path + "/provider-settings", { multiAgentMode: "proactive" }, 400);
     await api(path + "/provider-actions", { action: "review", target: "baseBranch", value: "-h" }, 400);
@@ -207,3 +209,27 @@ test.skipIf(process.platform === "win32" || !Bun.which("codex"))(
     expect(JSON.stringify(await api("cli-follow"))).toContain("独立完成");
   } finally { reply.resolve("cleanup"); await app?.stop(); await f.close(); }
 }, 30_000);
+
+real("Markdown export exceeds the generic JSON limit without losing non-ASCII text", async () => {
+  const f = await loopback();
+  const app = await http(f).catch(async error => { await f.close(); throw error; });
+  try {
+    const id = record((await app.api("sessions", { cwd: f.cwd })).session).id;
+    const path = "sessions/" + id;
+    const text = "示例".repeat(90_000) + "END";
+    f.replies.push(text);
+    await app.api(path + "/actions", { action: "prompt", message: "Export fixture" });
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const data = await app.api(path + "/provider-actions", { action: "export_markdown" }, undefined)
+        .catch(error => {
+          if (!String(error).includes("HTTP 409")) throw error;
+        });
+      if (data?.markdown && String(data.markdown).includes("## Codex")) {
+        expect(data.markdown === "## User\n\nExport fixture\n\n## Codex\n\n" + text + "\n\n").toBe(true);
+        return;
+      }
+      await Bun.sleep(50);
+    }
+    throw new Error("No completed export");
+  } finally { await app.stop(); await f.close(); }
+}, 20_000);

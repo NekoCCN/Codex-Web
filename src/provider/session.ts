@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { array, pick, record, WebError, type WireObject } from "../protocol.ts";
 import { Catalog, levelName, modelRow, planOverride, settingsUpdate, settingsView, type Model, type PlanSource } from "./catalog.ts";
 import { providerControl, providerSettings, type ProviderControl, type ProviderOptions } from "./controls.ts";
@@ -59,7 +60,8 @@ export class Session {
     this.#resources = new Resources(catalog.rpc, binding.id, binding.cwd);
     this.#name = title(record(started.thread).name);
     this.#autoTitle = autoTitle && !child && !timeline.entries.some(row => row.message?.role === "user");
-    this.#settings = { ...pick(started, ["model", "modelProvider", "approvalPolicy", "sandbox", "serviceTier", "multiAgentMode", "collaborationMode", "disabledPluginIds"]),
+    this.#settings = { ...pick(started, ["model", "modelProvider", "approvalPolicy", "sandbox", "serviceTier", "multiAgentMode", "collaborationMode", "disabledPluginIds",
+      "runtimeWorkspaceRoots", "approvalsReviewer", "activePermissionProfile"]),
       effort: started.reasoningEffort };
     this.items = new Items(timeline, this.#emit);
     if (timeline.active) {
@@ -141,6 +143,13 @@ export class Session {
   async #configure(params: WireObject) {
     return this.#modify(async () => {
       if (this.running || this.#dialogs.size) throw busy();
+      // Codex sends no settings notification for an identical update.
+      if (Object.entries(params).every(([key, value]) => {
+        const current = this.#settings[key];
+        if (key === "sandboxPolicy") return isDeepStrictEqual(current ?? this.#settings.sandbox, value);
+        if (key === "collaborationMode") return (record(current).mode ?? "default") === record(value).mode;
+        return isDeepStrictEqual(current, value);
+      })) return { changed: false };
       // The empty RPC acknowledgement precedes the effective settings. Drain that notification
       // before the next write so a rapid plan → default switch cannot consume the first update.
       const ack = Promise.withResolvers<boolean>();
@@ -157,7 +166,7 @@ export class Session {
           const applied = name === "disabledPluginIds" ? Array.isArray(actual) && Array.isArray(value) &&
             actual.length === value.length && value.every(key => actual.includes(key)) :
             name === "collaborationMode" ? record(actual).mode === record(value).mode :
-            name === "sandboxPolicy" ? record(actual).type === record(value).type && !record(actual).networkAccess :
+            name === "sandboxPolicy" ? isDeepStrictEqual(actual, value) :
               name === "serviceTier" ? this.#fast === (value === "priority") : value === actual;
           if (!applied) throw new WebError(409, "settings_unconfirmed", "Codex 未采用全部设置，请刷新后核对模型与受管策略。");
         }
@@ -169,24 +178,57 @@ export class Session {
   #updateSettings(settings: WireObject) {
     const previous = this.#fast;
     this.#settings = { ...this.#settings, ...pick(settings, ["model", "modelProvider", "effort", "serviceTier", "collaborationMode",
-      "sandboxPolicy", "approvalPolicy", "multiAgentMode", "personality", "summary", "disabledPluginIds"]) };
+      "sandboxPolicy", "approvalPolicy", "multiAgentMode", "personality", "summary", "disabledPluginIds",
+      "environments", "approvalsReviewer", "activePermissionProfile"]) };
     this.#settingsAck?.(true);
     this.#settingsAck = undefined;
     this.#emit({ type: "model_changed", model: this.#model, thinkingLevel: this.#thinking, source: "session" });
     if (previous !== this.#fast) this.#emit({ type: "service_tier_changed", tier: this.#settings.serviceTier, fastMode: this.#fast });
   }
 
-  async #options(): Promise<ProviderOptions> {
+  #childPermissions() {
+    const s = this.#settings;
+    const policy = record(s.sandboxPolicy ?? s.sandbox);
+    const disabled = disabledIds(s);
+    const mode = s.collaborationMode === undefined ? "default" : record(s.collaborationMode).mode;
+    const parsed = providerSettings.safeParse({ mode, sandbox: policy.type, approvalPolicy: s.approvalPolicy });
+    const profile = record(s.activePermissionProfile);
+    // A legacy sandbox projection cannot reproduce custom profiles or remote environments.
+    if (!parsed.success || !mode || !policy.type || !s.approvalPolicy || !disabled || this.#rpc.socket ||
+        s.approvalsReviewer !== "user" || !isDeepStrictEqual(s.runtimeWorkspaceRoots, [this.cwd]) ||
+        (s.activePermissionProfile !== null && (profile.extends !== null ||
+          profile.id !== (policy.type === "readOnly" ? ":read-only" : ":workspace"))) ||
+        (s.environments !== undefined && !isDeepStrictEqual(s.environments,
+          [{ environmentId: "local", cwd: this.cwd, runtimeWorkspaceRoots: [this.cwd] }]))) throw invalidReply();
+    if (this.child && !isDeepStrictEqual(policy, settingsUpdate(parsed.data, s).sandboxPolicy)) throw invalidReply();
+    return { ...parsed.data, disabledPluginIds: [...disabled].sort() };
+  }
+
+  async #inheritPermissions(input: WireObject) {
+    const parsed = providerSettings.safeParse(pick(input, ["mode", "sandbox", "approvalPolicy"]));
+    const disabled = disabledIds(input);
+    if (!this.child || !parsed.success || !parsed.data.mode || !parsed.data.sandbox || !parsed.data.approvalPolicy || !disabled) throw badInput();
+    const params = settingsUpdate(parsed.data, this.#settings);
+    // Unchanged settings have no notification. New children never need extra roots, /tmp or network access.
+    if (!isDeepStrictEqual(this.#settings.sandboxPolicy ?? this.#settings.sandbox, params.sandboxPolicy) ||
+        !isDeepStrictEqual(this.#childPermissions(), input)) {
+      await this.#configure({ ...params, disabledPluginIds: disabled });
+    }
+    return this.#childPermissions();
+  }
+
+  async #options(directLocal: boolean): Promise<ProviderOptions> {
     const c = this.#catalog;
     const disabled = disabledIds(this.#settings);
     const [goal, queue, terminals, account, skills, plugins, hooks] = await Promise.all([
       optional(c.goal(this.id)), optional(this.refreshQueue()), optional(c.terminals(this.id)), optional(c.account()),
-      optional(c.skills(this.cwd, disabled)), optional(c.plugins(this.cwd, disabled)), optional(c.hooks(this.id, this.cwd)),
+      optional(c.skillOptions(this.cwd, disabled, directLocal && !this.child && !this.archived ? this.route : undefined)),
+      optional(c.plugins(this.cwd, disabled)), optional(c.hooks(this.id, this.cwd)),
     ]);
     return { ...settingsView(this.#settings), shared: this.shared, updatePlanSource: this.planSource,
       memoryMode: this.#binding.memoryMode, goal, terminals,
       queue: queue?.map(row => ({ id: str(row.id), text: queueText(row) })), ...account, diff: this.#diff,
-      skills: skills?.map(({ name, enabled, description }) => ({ name, enabled, description })), plugins, hooks };
+      ...skills, plugins, hooks };
   }
 
   #begin(turnId: string) {
@@ -402,17 +444,18 @@ export class Session {
     });
   }
 
-  async #clearQueue() {
+  async #clearQueue(returned?: string[]) {
     for (const row of await this.refreshQueue()) {
       const result = await this.#rpc.request("thread/queue/delete", { threadId: this.id, queuedSubmissionId: row.id });
       if (result.deleted !== true) throw staleTurn();
+      returned?.push(queueText(row));
     }
     if ((await this.refreshQueue(true)).length) throw busy();
   }
 
-  async #abort() {
+  async #abort(returned: string[]) {
     const turnId = this.#turn;
-    if (!this.child && !this.shared) await this.#clearQueue();
+    if (!this.child && !this.shared) await this.#clearQueue(returned);
     if (turnId !== this.#turn) throw staleTurn();
     if (!turnId) {
       if (this.#compacting) throw busy();
@@ -441,7 +484,7 @@ export class Session {
     return { success: turn.status === "completed", aborted: turn.status === "interrupted" };
   }
 
-  async #control(input: Exclude<ProviderControl, { action: "resources" | "plugin_read" | "plugin_toggle" | "export_markdown" }>): Promise<WireObject> {
+  async #control(input: Exclude<ProviderControl, { action: "resources" | "plugin_read" | "plugin_toggle" | "skill_toggle" | "export_markdown" }>): Promise<WireObject> {
     const threadId = this.id;
     switch (input.action) {
       case "goal": {
@@ -616,7 +659,15 @@ export class Session {
       case "clear_queue": await this.#clearQueue(); return {};
       case "get_pending_inputs": return { inputs: (await this.refreshQueue()).map(row =>
         ({ text: queueText(row), state: "queued", requestedMode: "follow_up" })) };
-      case "abort": await this.#abort(); return {};
+      case "abort": {
+        const returned: string[] = [];
+        try { await this.#abort(returned); }
+        catch (error) {
+          if (!returned.length) throw error;
+          return { returned, stopUnconfirmed: true };
+        }
+        return returned.length ? { returned } : {};
+      }
       case "compact": return this.#compact(fields, timeout);
       case "extension_ui_response": {
         const id = str(fields.uiRequestId);
@@ -626,7 +677,9 @@ export class Session {
         this.#resolved(id);
         return {};
       }
-      case "provider_options": return this.#options();
+      case "get_child_permissions": return this.#childPermissions();
+      case "inherit_permissions": return this.#inheritPermissions(record(input.permissions));
+      case "provider_options": return this.#options(input.directLocal === true);
       case "provider_configure": {
         const parsed = providerSettings.safeParse(input);
         if (!parsed.success) throw badInput();
@@ -652,9 +705,19 @@ export class Session {
           return markdownConversation(this.timeline.messages);
         }
         if (action.action === "resources") {
+          if (action.kind === "skills") return this.#catalog.skillOptions(this.cwd, disabledIds(this.#settings),
+            local ? this.route : undefined, action.offset);
+          if (action.kind === "layers" || action.kind === "providers" || action.kind === "profiles" || action.kind === "experimental") {
+            return this.#catalog.configuration(action.kind, this.id, this.cwd, str(this.#settings.modelProvider));
+          }
           return this.#resources.list(action.kind, local ? disabledIds(this.#settings) : undefined);
         }
         if (action.action === "plugin_read") return this.#resources.read(action.id);
+        if (action.action === "skill_toggle") {
+          if (!local) throw new WebError(403, "local_only", "技能切换仅限本机直连的独立 Codex。");
+          if (!this.idle) throw busy();
+          return this.#modify(() => this.#catalog.toggleSkill(this.cwd, this.route, action.id, action.enabled, disabledIds(this.#settings)));
+        }
         if (action.action === "plugin_toggle") {
           if (!local) throw new WebError(403, "local_only", "插件切换仅限本机直连的独立 Codex。");
           const ids = disabledIds(this.#settings);

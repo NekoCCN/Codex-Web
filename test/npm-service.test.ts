@@ -117,7 +117,7 @@ test.skipIf(process.platform !== "linux" || !Bun.which("systemd-analyze"))("syst
     const file = join(root, "test-codex-web.service");
     const contents = linuxUnit({ node: node ?? process.execPath, cli: join(cwd, "$root entry.js"), args: ["service", "run", "snapshot"], cwd });
     await writeFile(file, contents);
-    const proc = Bun.spawn(["systemd-analyze", "--user", "verify", file], { env: process.env, stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn(["systemd-analyze", "--user", "verify", file], { env: { ...process.env, XDG_RUNTIME_DIR: root }, stdout: "pipe", stderr: "pipe" });
     const [code, error] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
     expect(code, error).toBe(0);
     expect(contents).toContain("WorkingDirectory=" + cwd.replaceAll("%", "%%"));

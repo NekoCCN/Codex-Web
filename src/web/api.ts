@@ -57,6 +57,10 @@ export class RequestError extends Error {
 }
 
 const serviceErrors = new Map([
+  ["git_unavailable", tr("无法读取此目录的 Git 更改。请检查仓库和本机 Git。", "Unable to read Git changes. Check the repository and local Git.")],
+  ["git_too_large", tr("更改过大，请在本机 Git 查看。", "Too large for this preview. Inspect in local Git.")],
+  ["git_config_unsupported", tr("仓库配置了外部过滤器或工作树路径，请在本机 Git 查看。", "Custom filters or worktree settings detected. Inspect in local Git.")],
+  ["git_changed", tr("文件状态已变化，请刷新。", "The file changed. Refresh the list.")],
   ["workspace_refused", tr("目录不可用。", "Directory unavailable.")],
   ["workspace_confirmation_stale", tr("目录已变化，请重新打开。", "Directory changed. Open it again.")],
   ["workspace_confirmation_limit", tr("操作太多，请稍后重试。", "Too many requests. Try again shortly.")],

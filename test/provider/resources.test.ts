@@ -19,6 +19,19 @@ native("Real MCP metadata, plugin details, thread-only plugin selection and dire
     try {
       const create = async () => "sessions/" + record((await app.api("sessions", { cwd: f.cwd })).session).id + "/provider-actions";
       const a = await create(), b = await create();
+      for (const kind of ["experimental", "profiles", "providers", "layers"]) {
+        const result = await app.api(a, { action: "resources", kind });
+        expect(array(result.items).length, kind).toBeGreaterThan(0);
+        expect(JSON.stringify(result)).not.toContain(f.root);
+        expect(JSON.stringify(result)).not.toMatch(/credentialFile|baseUrl|local-only|apiKey|127\.0\.0\.1/);
+        if (kind === "layers") {
+          expect(array(result.items).map(record)).toContainEqual(expect.objectContaining({
+            name: "user", enabled: true, description: expect.stringContaining("model_provider"),
+          }));
+          expect(JSON.stringify(result)).not.toMatch(/PRIVATE_FIXTURE|local_mock|gpt-5|loopback|config\.toml/);
+        }
+        if (kind === "providers") expect(array(result.items).map(record).some(item => item.preferred)).toBe(true);
+      }
       const selector = { action: "resources", kind: "plugins" };
       const lookup = async (key: string) => first(await app.api(key, selector));
       const plugin = await lookup(a);

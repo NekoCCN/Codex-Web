@@ -57,6 +57,21 @@ async function workbench() {
 const testCli = test.skipIf(!Bun.which(cli));
 const tasks = (data: WireObject) => rows(record(data.tasks).rows);
 
+testCli("HTTP child prompts use the parent's Codex mode, approval and restricted sandbox", async () => {
+  await using app = await workbench();
+  const { f, api, until, path, runtime } = app;
+  await api(path + "/provider-settings", { mode: "plan", sandbox: "workspaceWrite", approvalPolicy: "untrusted" });
+  await api(path + "/acp", { surface: "agent", input: {
+    requestId: crypto.randomUUID(), role: "explore", source: "native", prompt: "Inspect only",
+  } });
+  await until(runtime, data => tasks(data).some(row => row.status === "completed"));
+  const content = rows(f.requests[0]?.input).flatMap(message => rows(message.content).map(row => row.text)).join("\n");
+  expect(content).toContain("<collaboration_mode># Plan Mode");
+  expect(content).toContain("unless-trusted");
+  expect(content).toContain('<entry access="write"><path>' + f.cwd + '</path>');
+  expect(content).not.toContain('<entry access="write"><path>/tmp</path>');
+}, 20_000);
+
 testCli("HTTP runs parallel CLI sessions, isolates results, projects transcripts and cancels a live child", async () => {
   await using app = await workbench();
   const { f, api, until, path, runtime } = app;

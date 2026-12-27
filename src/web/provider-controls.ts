@@ -1,6 +1,7 @@
-import { button, codeBlock, el, field, list, num, object, str, type Wire } from "./dom.ts";
+import { workspaceChanges } from "./workspace-diff.ts";
+import { button, el, field, list, num, object, str, type Wire } from "./dom.ts";
 import { choice, section, type PanelActions } from "./provider-panel.ts";
-import { resourceGroup } from "./provider-resources.ts";
+import { resourceGroup, skillGroup } from "./provider-resources.ts";
 import { tr, uiLocale } from "./locale.ts";
 
 const note = (value: string) => el("p", "muted small break", value);
@@ -29,7 +30,8 @@ function preferences(state: Wire, { save, run }: PanelActions) {
   const memory = state.memoryMode === "enabled";
   actions.append(apply, button(memory ? tr("关闭记忆", "Disable memory") : tr("开启记忆", "Enable memory"),
     () => run("memory", { enabled: !memory }), "button--quiet"));
-  form.append(grid);
+  form.append(grid, note(tr("Codex 0.180.0 仅保存回复风格选项。要让模型遵循具体语气，请在提示词库中设置。",
+    "Codex 0.180.0 saves the personality preference but no longer uses it for style. Set tone in the prompt library.")));
   if (typeof state.networkAccess === "boolean") form.append(note(state.networkAccess
     ? tr("沙箱允许访问网络。", "Sandbox network access is enabled.") : tr("沙箱限制网络访问。", "Sandbox network access is restricted.")));
   if (state.updatePlanSource) form.append(note(state.updatePlanSource === "web"
@@ -158,28 +160,38 @@ export function providerControls(state: Wire, actions: PanelActions) {
   const parts: HTMLElement[] = [preferences(state, actions), review(actions), goal(state, actions)];
   if (Array.isArray(state.queue)) parts.push(queue(state, actions));
   if (Array.isArray(state.terminals)) parts.push(processes(state, actions));
-  const diff = str(state.diff);
-  parts.push(section("diff", tr("本轮差异", "Turn diff"), diff ? codeBlock(diff) : note(tr("尚未收到差异。", "No diff reported."))));
+  parts.push(workspaceChanges(str(state.diff), actions));
+  parts.push(section("brief", tr("项目说明与会话回顾", "Project instructions and recap"),
+    note(tr("先将请求写入草稿，检查后再发送。发送会调用模型，可能产生费用。",
+      "Add a request to your draft and review it before sending. Sending uses the model and may incur charges.")),
+    button(tr("起草 AGENTS.md 请求", "Draft AGENTS.md request"), () => actions.draft(tr(
+      "请检查当前项目的结构、构建、测试与提交约定，在当前目录创建简洁的 AGENTS.md。只写有依据的指引。如果文件已存在，请先提出修改建议，不要覆盖。",
+      "Inspect this project’s structure, build, test and contribution conventions. Create a concise AGENTS.md here using verified guidance. If one exists, suggest edits first without overwriting it."))),
+    button(tr("起草会话回顾请求", "Draft recap request"), () => actions.draft(tr(
+      "请根据本次会话简要总结目标、已完成的工作、验证结果和待处理问题。仅回复总结，不执行其他操作。",
+      "Briefly recap this conversation’s goal, completed work, verification and open questions. Respond only with the recap and take no other actions.")))));
   parts.push(section("export", tr("导出对话", "Export conversation"),
     note(tr("下载当前分支的用户和助手正文，可能包含项目提示词。分享前请检查内容。",
       "Download user and assistant text from this branch. Check for project instructions before sharing.")),
     button(tr("导出 Markdown", "Export Markdown"), () => run("export_markdown"))));
   const resources = el("div", "stack stack--tight");
-  for (const [key, label] of [["skills", tr("技能", "Skills")], ["hooks", tr("钩子", "Hooks")]]) {
-    const rows = list(state[key]).map(object);
-    const items = el("div", "provider-list stack stack--tight");
-    for (const item of rows) {
-      const row = el("div", "break small");
-      row.append(el("strong", "", str(item.name)), item.enabled ? tr(" · 启用", " · Enabled") : tr(" · 停用", " · Disabled"));
-      if (str(item.description)) row.append(note(str(item.description)));
-      items.append(row);
-    }
-    resources.append(section(key, label + (Array.isArray(state[key]) ? " · " + rows.length : ""),
-      rows.length ? items : note(Array.isArray(state[key]) ? tr("没有条目。", "No entries.") : tr("未报告。", "Not reported."))));
+  const hooks = list(state.hooks).map(object);
+  const items = el("div", "provider-list stack stack--tight");
+  for (const item of hooks) {
+    const row = el("div", "break small");
+    row.append(el("strong", "", str(item.name)), item.enabled ? tr(" · 启用", " · Enabled") : tr(" · 停用", " · Disabled"));
+    items.append(row);
   }
-  resources.append(resourceGroup("mcp", tr("MCP 服务", "MCP servers"), actions),
+  resources.append(skillGroup(state, actions),
+    resourceGroup("layers", tr("配置来源与优先级", "Configuration sources and priority"), actions),
+    resourceGroup("providers", tr("模型提供商", "Model providers"), actions),
+    resourceGroup("profiles", tr("权限配置列表", "Permission profiles"), actions),
+    resourceGroup("experimental", tr("实验功能状态", "Experimental feature status"), actions),
+    section("hooks", tr("钩子", "Hooks") + (Array.isArray(state.hooks) ? " · " + hooks.length : ""),
+      hooks.length ? items : note(Array.isArray(state.hooks) ? tr("没有条目。", "No entries.") : tr("未报告。", "Not reported."))),
+    resourceGroup("mcp", tr("MCP 服务", "MCP servers"), actions),
     resourceGroup("plugins", tr("插件", "Plugins"), actions), resourceGroup("apps", tr("应用", "Apps"), actions));
   resources.append(button(tr("重新加载 MCP", "Reload MCP"), () => run("mcp_reload")));
-  parts.push(section("resources", tr("技能、插件、应用与 MCP", "Skills, plugins, apps and MCP"), resources));
+  parts.push(section("resources", tr("配置、技能与扩展", "Configuration, skills and extensions"), resources));
   return parts;
 }

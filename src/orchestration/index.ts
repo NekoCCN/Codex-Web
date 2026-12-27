@@ -2,6 +2,7 @@ import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { array, dialog, record, WebError, type WireObject } from "../protocol.ts";
 import { WEB_ACP_RPC, webAcpRequest, type WebAcpRequest } from "../web-acp.ts";
+import { WEB_EXTRA_RPC } from "../web-extra-management.ts";
 import { Acp } from "./acp.ts";
 import { failure } from "./files.ts";
 import { active, digest, History, Journal, now, summary, textContent, type Task } from "./history.ts";
@@ -11,7 +12,7 @@ type Native = { request(type: string, fields?: WireObject, timeout?: number): Pr
 type Dispatch = Extract<WebAcpRequest, { surface: "agent" }>;
 type Job = {
   history: History; task: Task; journal: Journal; parent: string; file: string; workspace: string;
-  selection: Selection; prompt: string; pending: string[];
+  selection: Selection; prompt: string; pending: string[]; permissions?: WireObject;
   hasOutput?: boolean; child?: string; acp?: Acp; running?: Promise<void>; signal: AbortController;
   cancellationNote?: string; finishing?: boolean; cancelling?: boolean; abort?: Promise<WireObject>;
   settled?: ReturnType<typeof Promise.withResolvers<void>>;
@@ -92,8 +93,14 @@ export class Orchestration {
     const parent = str(fields.sessionId);
     if (!parent) return;
     if (type === "extension_ui_response" && str(fields.uiRequestId).startsWith(prefix)) return this.#reply(fields);
-    if (type === "close_session" || type === "release_session" || type === "set_session_archived" && fields.archived) {
-      if (this.#submissions.has(parent) || [...this.#jobs].some(job => job.parent === parent && active(job.task))) {
+    const closing = type === "close_session" || type === "release_session" || type === "set_session_archived" && fields.archived;
+    const changingAccess = type === "provider_mode" && fields.value !== undefined ||
+      type === "provider_configure" && (fields.mode || fields.sandbox || fields.approvalPolicy) ||
+      type === "provider_action" && ["plugin_toggle", "skill_toggle", "mcp_reload"].includes(str(fields.action)) ||
+      type === "extension_request" && fields.name === WEB_EXTRA_RPC && record(fields.data).surface === "mode" &&
+        record(record(fields.data).input).value !== undefined;
+    if (closing || changingAccess) {
+      if (this.#submissions.has(parent) || [...this.#jobs].some(job => job.parent === parent && active(job.task) && (closing || job.permissions))) {
         throw new WebError(409, "session_busy", "请先完成或取消此会话的子任务。");
       }
     }
@@ -159,6 +166,7 @@ export class Orchestration {
     }
     const { role, kind = "agent", prompt, requestId } = request.input;
     const selection = this.#routes.select(request.input, parentModel(state));
+    const permissions = selection.backend ? undefined : await this.#permissions(parent);
     if (this.#stopped || this.#jobs.size + this.#reserved >= 64) throw failure("session_busy");
     const created = now();
     let id = "";
@@ -173,7 +181,7 @@ export class Orchestration {
       await history.save();
       throw failure("engine_unavailable");
     }
-    this.#jobs.add({ history, parent, workspace, file: str(state.sessionFile), task, selection, pending: [],
+    this.#jobs.add({ history, parent, workspace, file: str(state.sessionFile), task, selection, permissions, pending: [],
       prompt, signal: new AbortController(), journal: new Journal(history, task) });
     this.#refresh(parent);
     this.#schedule();
@@ -212,7 +220,9 @@ export class Orchestration {
       if (!job.stopReason) {
         job.stopReason = "error";
         const code = error instanceof WebError && /^[a-z_]{1,64}$/.test(error.code) ? error.code : "dispatch_rejected";
-        job.journal.message({ role: "assistant", content: `子任务执行失败（${code}）。请检查模型、工作目录和后端状态。`, stopReason: "error" });
+        const content = code === "child_permissions" ? "无法确认子任务权限与当前会话一致，已停止派发。"
+          : `子任务执行失败（${code}）。请检查模型、工作目录和后端状态。`;
+        job.journal.message({ role: "assistant", content, stopReason: "error" });
       }
     } finally {
       job.finishing = true;
@@ -270,6 +280,22 @@ export class Orchestration {
     }, 150));
   }
 
+  async #permissions(sessionId: string) {
+    const result = await this.native.request("get_child_permissions", { sessionId }, 5000).catch(error => {
+      if (error instanceof WebError && ["engine_unavailable", "session_busy"].includes(error.code)) throw error;
+    });
+    if (!result || !str(result.mode)) throw failure("child_permissions");
+    return result;
+  }
+
+  async #verifyAccess(job: Job) {
+    await this.#assertOwner(job);
+    const expected = digest(job.permissions);
+    if (!job.child || digest(await this.#permissions(job.parent)) !== expected ||
+        !job.settled && digest(await this.#permissions(job.child)) !== expected) throw failure("child_permissions");
+    job.signal.signal.throwIfAborted();
+  }
+
   async #native(job: Job) {
     const { task, selection, history } = job;
     const opened = await this.native.request("open_session", {
@@ -288,6 +314,8 @@ export class Orchestration {
       await command("set_model", { provider, modelId: parts.join("/"), scope: "session" });
     }
     if (selection.reasoning) await command("set_thinking_level", { level: selection.reasoning, scope: "turn" });
+    const effective = await command("inherit_permissions", { permissions: job.permissions });
+    if (digest(effective) !== digest(job.permissions)) throw failure("child_permissions");
     const state = await command("get_state");
     if (state.cwd !== history.cwd || state.sessionId === history.owner || state.sessionFile === job.file || state.archived || state.isStreaming ||
         selection.model && parentModel(state) !== selection.model) throw failure("model_unavailable");
@@ -296,9 +324,9 @@ export class Orchestration {
     if (str(model.provider) && str(model.id)) {
       task.effective = { provider: str(model.provider), model_id: str(model.id), reasoning: str(state.thinkingLevel) || undefined };
     }
-    await this.#assertOwner(job);
     let message: string | undefined = input(job);
     do {
+      await this.#verifyAccess(job);
       job.hasOutput = false;
       job.settled = Promise.withResolvers<void>();
       const receipt = await command("prompt", { message, clientMessageId: crypto.randomUUID() }, 90_000);
@@ -342,6 +370,8 @@ export class Orchestration {
   async #send(job: Job, message: string) {
     if (job.child && job.settled && !job.stopReason) {
       try {
+        await this.#verifyAccess(job);
+        if (job.stopReason || !job.settled || job.finishing || job.cancelling) return { kind: "not_continuable" };
         const receipt = await this.native.request("steer", { sessionId: job.child, message: followUp(message),
           clientMessageId: crypto.randomUUID() }, 5000);
         job.journal.message({ role: "user", content: message, timestamp: Date.now() });
