@@ -2,7 +2,7 @@
 
 在浏览器里使用本机 Codex CLI。工作台沿用 [OmO Web](https://github.com/NekoCCN/OmO-Web) 的会话栏、对话区和运行详情，通过 [Codex App Server](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md) 连接 Codex。可独立运行，无需安装 OmO。
 
-[快速启动](#快速启动) · [功能入口](#功能入口) · [安装包与访问设置](packaging/npm/README.md) · [终端共享](docs/codex-terminal.md) · [测试](#开发与验证)
+[快速启动](#快速启动) · [功能入口](#功能入口) · [使用 Pi 插件](docs/plugin-bridge.md) · [安装包与访问设置](packaging/npm/README.md) · [终端共享](docs/codex-terminal.md) · [测试](#开发与验证)
 
 ![Codex Web 桌面版，展示会话列表、代码对话与工作区设置](docs/screenshots/workbench.png)
 
@@ -32,8 +32,14 @@ CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run start
 | 详情 → **工作区** | 设置文件权限、命令审批、思考摘要和记忆。发起审查、管理目标和输入队列，查看后台终端 |
 | 工作区 → **Git 更改与本轮差异** | 用 `/diff` 查看当前目录内已暂存、未暂存和未跟踪的文件，按文件预览。Codex 返回的本轮差异单独显示 |
 | 工作区 → **项目说明与会话回顾** | 用 `/init` 或 `/recap` 打开面板，点击按钮把请求加入草稿。检查并发送后才会调用模型 |
-| 工作区 → **配置、技能与扩展** | [查找、引用和启停技能](docs/codex-terminal.md#技能)，查看 MCP 服务、工具和资源，按会话启停插件。用 `/debug-config` 查看配置来源与优先级。模型提供商、权限配置列表和实验功能状态均为只读 |
-| 详情 → **工作区 → 导出对话** | 用 `/export` 下载当前分支的 Markdown 正文，移除工具、思考和附件内容。正文可能包含项目说明，分享前请检查 |
+| 工作区 → **配置、技能与扩展** | 用 `/skills`、`/plugins`、`/marketplace` 和 `/mcp` [管理技能、插件与服务](docs/codex-terminal.md#mcp插件和应用)。`/hooks` 和 `/warnings` 可查看执行记录与警告 |
+| 工作区 → **提供商与配置** | `/debug-config` 查看来源，`/profiles` 查看权限配置。`/providers` 和 `/experimental` 支持[切换符合条件的默认提供商和运行时设置](docs/codex-terminal.md#运行时功能和模型提供商) |
+| 工作区 → **工作树与附加目录** | `/worktree`、`/cd` 和 `/add-dir` 可[创建隔离工作树、新开或复制会话、管理额外可写目录](docs/git-worktrees.md) |
+| 工作区 → **记忆与临时提问** | `/memories` 查看选用的记忆摘要，`/btw`、`/side` 发起或取消[一次性提问](docs/thread-tools.md)。`/remote`、`/rc`、`/voice` 可核对远控状态和音色目录 |
+| 工作区 → **项目导入** | `/import` 预检并按类别[导入 Claude Code 或 Cursor 项目资源](docs/codex-terminal.md#导入项目资源)，不覆盖现有文件 |
+| 详情 → **扩展 → 使用 Pi 插件** | `/pi-plugins` 或 `/plugin-bridge` [预览、插入草稿或在新会话使用 Pi 技能、模板与兼容 MCP](docs/plugin-bridge.md) |
+| 外观与语言 | `/title`、`/statusline` [自定义浏览器标签和状态栏](docs/status-display.md)，默认不显示会话名或项目名 |
+| 详情 → **工作区 → 导出对话** | `/export` 直接下载 Markdown。`/raw` 打开可编辑副本，复制、下载或通过系统分享。只导出用户和助手正文，请先检查敏感信息 |
 | 详情 → **扩展** | 浏览当前会话可用的命令、技能和扩展 |
 | 侧栏 → **会话管理** | 按项目查看原生历史、搜索对话正文、预览记录，批量归档或恢复。归档保留原生历史 |
 | 侧栏 → **实时** | 接入共享的 Codex App Server，连接正在运行的线程并接收输出。见[终端、账号、插件和待办](docs/codex-terminal.md) |
@@ -56,6 +62,8 @@ CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run start
 
 ## 配置与限制
 
+- `/quit` 和 `/exit` 在确认后关闭当前空闲会话，保留历史。永久删除可能连带删除其他记录，网页提供[归档和恢复](docs/codex-terminal.md#归档与恢复)。
+- `/feedback` 和 `/debug` 在前台本机生成最多 12 MiB 的 ZIP，不自动上传。默认只附带说明和诊断信息。勾选日志后可能包含完整会话、其他线程、路径和工具结果，请在发送给任何人前检查。
 - 默认启动独立的 `codex app-server`。需要和 TUI 共享运行中会话时，在本机使用[受保护的 Unix 套接字](docs/codex-terminal.md)。独立运行的其他终端无法实时接入。
 - 登录、退出、工作区切换和会话插件开关要求本机直连独立服务。账号切换受 [Codex 0.180.0 工作区接口](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/account_processor/workspace_switching.rs) 限制。不同账号请先退出再登录。新配置也会影响使用同一 `CODEX_HOME` 的 CLI。
 - 额度和套餐以原生服务实际返回为准。API 密钥继续交给本机 CLI 配置。`/account`、`/review`、`/goal`、`/permissions`、`/skills`、`/mcp` 和 `/plugins` 可直接打开对应界面。

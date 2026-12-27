@@ -107,8 +107,8 @@ export function renderLocalCompatibility(): HTMLElement {
   section.id = "runtime-compatibility";
   section.append(
     el("h3", "", tr("本机 Codex 终端", "Local Codex terminal")),
-    el("p", "small muted", tr("在账号页登录，在工作区查看 MCP 和插件。私密配置、服务授权和外部编辑器请在本机终端处理。",
-      "Sign in under Account. Inspect MCP and plugins in Workspace. Use the terminal for private settings, service authorization and external editors.")),
+    el("p", "small muted", tr("在账号页登录，在工作区管理 MCP 和插件。私密配置、未支持的授权和外部编辑器请在本机终端处理。",
+      "Sign in under Account. Manage MCP and plugins in Workspace. Use the terminal for private settings, unsupported sign-ins and external editors.")),
   );
   return section;
 }
