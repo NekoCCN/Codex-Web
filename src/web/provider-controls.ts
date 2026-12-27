@@ -196,7 +196,7 @@ export function providerControls(state: Wire, actions: PanelActions) {
     resourceGroup("hooks", tr("钩子", "Hooks") + (Array.isArray(state.hooks) ? " · " + state.hooks.length : ""), actions),
     resourceGroup("mcp", tr("MCP 服务", "MCP servers"), actions),
     resourceGroup("plugins", tr("已安装插件", "Installed plugins"), actions),
-    resourceGroup("marketplace", tr("插件市场", "Marketplace"), actions),
+    resourceGroup("marketplace", tr("插件市场", "Marketplace"), actions, Boolean(state.localNative && state.manageResources)),
     resourceGroup("apps", tr("应用", "Apps"), actions));
   if (state.manageResources) resources.append(button(tr("重新加载 MCP", "Reload MCP"), () => {
     if (confirm(tr("重新加载所有 MCP 服务？共用该 Codex 配置的会话可能启动已配置的本地程序或连接网络服务。请先核对配置。",

@@ -8,7 +8,7 @@ import { http } from "../codex-http.ts";
 import { seedOpenedSessions } from "../opened-session-fixture.ts";
 import { loopback } from "./loopback.ts";
 import { setupResources } from "./resources-fixture.ts";
-import { addLocalPlugin, addSettings, localOAuth } from "./management-fixture.ts";
+import { addLocalPlugin, addPreviewServer, addProjectMarket, addSettings, localOAuth } from "./management-fixture.ts";
 
 const chrome = process.env.BUN_CHROME_PATH ?? Bun.which("chromium") ?? Bun.which("google-chrome-stable");
 const disabled = !chrome || typeof Bun.WebView !== "function" || process.platform === "win32";
@@ -79,7 +79,8 @@ async function open(browser: Bun.WebView, app: App, screen: Screen, session?: st
     confirmations.push(data.message);
     const known = /退出当前 Codex 账号|Sign out of Codex|清除当前会话的目标|Clear the goal|移除这条排队输入|Remove this queued message|切换至 账号|Switch to Account|添加账号|Add an account|写入 Codex 用户配置|Updates the Codex profile|重新加载所有 MCP|Reload all MCP|开始 MCP 授权|Start MCP authorization|仅更改当前 Codex 进程|Updates this Codex process|确认显示当前线程|Show the memory summary|确认调用当前模型|Call the current model|将诊断包保存|关闭当前会话/u.test(data.message);
     const importing = /导入当前项目的整类资源|Import this entire project category/u.test(data.message);
-    void browser.cdp("Page.handleJavaScriptDialog", { accept: data.type === "confirm" && (known || importing) && decisions.shift() === true });
+    const preview = /读取这项 MCP 资源|Read this MCP resource/u.test(data.message);
+    void browser.cdp("Page.handleJavaScriptDialog", { accept: data.type === "confirm" && (known || importing || preview) && decisions.shift() === true });
   });
   const query = (selector: string) => "document.querySelector(" + quote(selector) + ")";
   const wait = (expression: string) => eventually(expression, async () =>
@@ -617,6 +618,48 @@ for (const screen of [desktop, compact]) native("Chromium inspects native diagno
   });
 }, 35_000);
 
+for (const screen of [desktop, compact]) native("Chromium registers and unregisters a nested marketplace without installing its plugin at " + screen.width + "px", async () => {
+  await fixture(undefined, async (f, app) => {
+    const source = await addProjectMarket(f);
+    const config = () => Bun.file(join(f.profile, "config.toml")).text();
+    const initial = await config();
+    const { id } = await initialSession(f, app);
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, id);
+    const { expand, label, click, section, contains, fits } = ui;
+    await expand("resources");
+    await expand("marketplace");
+    await expand("marketplace-sources");
+    const picker = section("marketplace-sources");
+    const scan = label("检查本地市场", "Check local marketplaces");
+    const add = label("注册本地市场", "Register marketplace");
+    const remove = label("取消市场注册", "Unregister marketplace");
+    const result = "#provider-panel > [role=status]";
+    ui.decisions.push(false, true, false, true);
+    await click(picker + " button", scan);
+    await contains(picker, "本机 市场");
+    await fits();
+    await click(picker + " button", add);
+    await eventually("cancel registration", async () => ui.confirmations.length === 1 ? true : undefined);
+    expect(await config()).toBe(initial);
+    await click(picker + " button", add);
+    await contains(result, label("本地市场已注册", "Local marketplace registered"));
+    await contains(section("marketplace"), "manual-market");
+    expect(await config()).toContain(source.root);
+    await click(picker + " button", scan);
+    await click(picker + " button", remove);
+    await eventually("cancel unregister", async () => ui.confirmations.length === 3 ? true : undefined);
+    expect(await config()).toContain(source.root);
+    await click(picker + " button", remove);
+    await contains(result, label("源目录和缓存已保留", "Source files and caches kept"));
+    expect(await config()).not.toContain(source.root);
+    expect(await Bun.file(source.file).text()).toBe(source.manifest);
+    expect(await Bun.file(join(f.profile, "plugins/cache/manual-market/notes/0.1.0/.codex-plugin/plugin.json")).exists()).toBe(false);
+    expect(f.requests).toHaveLength(1);
+    await fits();
+  }, true);
+}, 25_000);
+
 for (const screen of [desktop, compact]) native("Chromium manages local marketplace packages and MCP registration at " + screen.width + "px", async () => {
   await fixture(undefined, async (f, app) => {
     await addLocalPlugin(f);
@@ -665,6 +708,42 @@ for (const screen of [desktop, compact]) native("Chromium manages local marketpl
     await fits();
   }, true);
 }, 35_000);
+
+for (const screen of [desktop, compact]) native("Chromium previews a confirmed MCP resource as inert text at " + screen.width + "px", async () => {
+  await fixture(undefined, async (f, app) => {
+    const calls = await addPreviewServer(f);
+    const { id } = await initialSession(f, app);
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, id);
+    const { label, expand, click, contains, fits, query } = ui;
+    await expand("resources");
+    await expand("mcp");
+    const mcp = ui.section("mcp");
+    await contains(mcp, "manual");
+    await click(mcp + " .fold-body summary");
+    const read = label("预览文本", "Preview text");
+    const output = mcp + " pre";
+    await contains(mcp, "intro");
+    ui.decisions.push(false, true, true);
+    await click(mcp + " button", read);
+    await eventually("decline MCP preview", async () => ui.confirmations.length === 1 ? true : undefined);
+    expect(await calls().exists()).toBe(false);
+    await click(mcp + " button", read);
+    await contains(output, "<b>plain</b>");
+    expect(await browser.evaluate(query(output) + ".childElementCount")).toBe(0);
+    expect(await browser.evaluate("JSON.stringify([sessionStorage,localStorage])")).not.toContain("Local manual");
+    expect(await ui.text(mcp)).not.toContain("manual://");
+    await fits();
+    await click(mcp + " button", label("清除预览", "Clear preview"));
+    await ui.wait(query(output) + ".textContent===''");
+    await click(mcp + " button", read);
+    await contains(output, "<b>plain</b>");
+    await click(mcp + " .fold-body summary");
+    await ui.wait(query(output) + ".textContent===''");
+    expect(await calls().text()).toBe("manual://guides/intro\nmanual://guides/intro\n");
+    expect(f.requests).toHaveLength(1);
+  });
+}, 25_000);
 
 native("Chromium receives a single local MCP authorization link and clears it after the native OAuth callback", async () => {
   await fixture(undefined, async (f, app) => {

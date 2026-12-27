@@ -11,6 +11,8 @@ export const changed = () => new WebError(409, "resource_changed", "配置、来
 export const unconfirmed = () => new WebError(409, "resource_unconfirmed", "操作可能已生效。请刷新并检查本机 Codex 设置，避免重复提交。");
 export const safeKey = (key: string) => /^[a-z0-9_-][a-z0-9_.-]{0,127}$/iu.test(key) &&
   !["__proto__", "constructor", "prototype"].includes(key) && !key.includes("..");
+export const marketFolder = (name: string) => /^[\p{L}\p{N}_-][\p{L}\p{N}_ .-]{0,99}$/u.test(name) &&
+  name.trim() === name && !name.includes("..") && !/^(?:node_modules|dist|target|vendor|build|credentials?|secrets?|keys?|private|tokens?)$/iu.test(name);
 
 async function stat(path: string) {
   const info = await lstat(path).catch(error => {
@@ -36,8 +38,10 @@ export async function readProfile(rpc: Rpc, cwd: string, root?: ProfileRoot) {
   if (users.length !== 1 || !layer || record(layer.name).file !== path || record(layer.name).profile !== null ||
       !str(layer.version) || record(result.config).profile != null) throw changed();
   const user = record(layer.config);
-  const exclusive = (group: "plugins" | "mcp_servers" | "features" | "model_providers", key: string) => layers.every(other =>
-    other === layer || !Object.hasOwn(record(record(other.config)[group]), key));
+  const exclusive = (group: "plugins" | "mcp_servers" | "features" | "model_providers" | "marketplaces", key: string) => layers.every(other =>
+    other === layer || (group === "marketplaces"
+      ? !Object.keys(record(record(other.config)[group])).some(name => name.toLowerCase() === key.toLowerCase())
+      : !Object.hasOwn(record(record(other.config)[group]), key)));
   const exclusiveDefault = layers.every(other => other === layer || !Object.hasOwn(record(other.config), "model_provider"));
   const identity = [layer.version, file?.dev, file?.ino, file?.size, file?.ctimeMs];
   return { root, path, version: str(layer.version), identity, user, config: record(result.config), exclusive, exclusiveDefault };
@@ -51,19 +55,18 @@ export async function setEnabled(rpc: Rpc, profile: Profile, group: "plugins" | 
 }
 
 // Pin the local files the user inspected, including nested scripts and hooks.
-async function packageIdentity(root: string) {
+export async function packageIdentity(root: string, budget = { left: 8192 }) {
   if (await realpath(root).catch(() => "") !== root) throw changed();
   const pending = [root];
   const hash = createHash("sha256");
-  let budget = 8192;
   while (pending.length) {
     const path = pending.pop()!;
     const info = await stat(path);
-    if (!info || --budget < 0) throw changed();
+    if (!info || --budget.left < 0) throw changed();
     hash.update(JSON.stringify([path, info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs]));
     if (info.isDirectory()) {
       const entries = await readdir(path);
-      if (entries.length + pending.length > budget) throw changed();
+      if (entries.length + pending.length > budget.left) throw changed();
       for (const name of entries.sort()) pending.push(join(path, name));
     }
   }
@@ -77,7 +80,7 @@ export function marketLocation(path: string, cwd: string, profile?: ProfileRoot)
   const root = dirname(dirname(dirname(path)));
   if (![join(root, ".agents", "plugins", "marketplace.json"), join(root, ".agents", "plugins", "api_marketplace.json")].includes(path)) return;
   if (root === profile?.home) return { root, type: "home" };
-  if (root === cwd) return { root, type: "project" };
+  if (root === cwd || root.startsWith(cwd + sep)) return { root, type: "project" };
   if (profile && (root.startsWith(join(profile.directory, "marketplaces") + sep) ||
       root === join(profile.directory, ".tmp", "plugins"))) return { root, type: "profile" };
 }
@@ -91,6 +94,17 @@ export async function pluginIdentity(item: Plugin, cwd: string, profile: Profile
       !profile.exclusive("plugins", nativeId) || await realpath(path).catch(() => "") !== path) throw changed();
   const file = await stat(path);
   if (!file?.isFile()) throw changed();
+  if (location.type === "project" && location.root !== cwd) {
+    const entry = record(record(profile.user.marketplaces)[market]);
+    if (entry.source_type !== "local" || entry.source !== location.root || !profile.exclusive("marketplaces", market)) throw changed();
+    const parents = location.root.slice(cwd.length + 1).split(sep);
+    if (parents.length > 2 || parents.some(part => !marketFolder(part))) throw changed();
+    let parent = cwd;
+    for (const part of parents) {
+      parent = join(parent, part);
+      if (!(await stat(parent))?.isDirectory()) throw changed();
+    }
+  }
   const src = record(data.source);
   const local = str(src.path);
   if (src.type !== "local" || normalize(local) !== local || !local.startsWith(location.root + sep)) throw changed();

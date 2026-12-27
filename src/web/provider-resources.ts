@@ -150,6 +150,58 @@ function oauth(item: Wire, actions: PanelActions) {
   return area;
 }
 
+function resourcePreview(server: Wire, resource: Wire, actions: PanelActions) {
+  const area = el("div", "stack stack--tight");
+  const status = note("");
+  status.setAttribute("role", "status");
+  const output = el("pre", "small break");
+  output.hidden = true;
+  output.tabIndex = 0;
+  output.setAttribute("aria-label", str(resource.name));
+  const read = button(tr("预览文本", "Preview text"), () => void preview(), "button--quiet small");
+  const hide = button(tr("清除预览", "Clear preview"), () => clear(), "button--quiet small");
+  hide.hidden = true;
+  let current: AbortController | undefined;
+  function clear() {
+    current?.abort();
+    current = undefined;
+    output.hidden = hide.hidden = true;
+    read.disabled = false;
+    output.textContent = "";
+    notice(status, "");
+  }
+  const live = () => area.isConnected && !actions.disposed.aborted && !area.closest('details:not([open]),dialog:not([open]),[hidden]');
+  async function preview() {
+    if (!live() || current || !confirm([tr("读取这项 MCP 资源？", "Read this MCP resource?"),
+      server.name + " · " + (str(server.origin) || "stdio"), resource.name + " · " + resource.mimeType,
+      tr("将向已连接的本地服务发送一次读取请求，服务可能访问本机数据或联网。只读取可信的非敏感资源。内容仅按纯文本显示，不发送给模型。",
+        "Sends one read request to this connected local server. It may access local data or the network. Only read trusted, non-sensitive resources. The preview is plain text and is never sent to the model.")].join("\n"))) return;
+    const task = current = new AbortController();
+    const options = { signal: task.signal };
+    for (let node = area.parentElement; node; node = node.parentElement) {
+      if (node instanceof HTMLDetailsElement) node.addEventListener("toggle", () => { if (!live()) clear(); }, options);
+      if (node instanceof HTMLDialogElement) node.addEventListener("close", clear, options);
+    }
+    actions.disposed.addEventListener("abort", clear, options);
+    read.disabled = true;
+    hide.hidden = false;
+    notice(status, tr("读取中…", "Loading…"));
+    try {
+      const result = await actions.inspect({ action: "mcp_resource_read", id: resource.id, confirmRead: true });
+      if (current !== task || !live()) return;
+      output.textContent = str(result.text);
+      output.hidden = false;
+      notice(status, "");
+    } catch {
+      if (current !== task) return;
+      clear();
+      notice(status, tr("无法安全预览，请刷新并核对资源。", "Unable to preview safely. Refresh and check the resource."));
+    }
+  }
+  area.append(read, status, output, hide);
+  return area;
+}
+
 function server(item: Wire, actions: PanelActions) {
   const panel = el("section", "subpanel stack stack--tight");
   panel.append(el("h4", "break", str(item.name)), note([labels.get(str(item.status)) || tr("状态未知", "Unknown status"),
@@ -174,6 +226,7 @@ function server(item: Wire, actions: PanelActions) {
       const entry = el("div", "break small");
       entry.append(el("bdi", "", [str(row.name), str(row.mimeType), row.template && tr("模板", "Template")].filter(Boolean).join(" · ")));
       if (str(row.description)) entry.append(note(str(row.description)));
+      if (key === "resources" && !row.template && str(row.id)) entry.append(resourcePreview(item, row, actions));
       body.append(entry);
     }
     if (rows.length) panel.append(fold(label + " · " + rows.length, body));
@@ -277,7 +330,49 @@ function summary(row: Wire) {
   return panel;
 }
 
-export function resourceGroup(kind: "plugins" | "marketplace" | "mcp" | "apps" | "experimental" | "providers" | "profiles" | "layers" | "warnings" | "hooks", label: string, actions: PanelActions) {
+function marketplaceSources(actions: PanelActions) {
+  const noticeArea = note("");
+  noticeArea.setAttribute("role", "status");
+  const choices = el("div", "stack stack--tight");
+  const scan = button(tr("检查本地市场", "Check local marketplaces"), () => void inspect(), "button--quiet small");
+  async function inspect() {
+    scan.disabled = true;
+    choices.replaceChildren();
+    notice(noticeArea, tr("正在核对目录和注册信息…", "Checking folders and registrations…"));
+    try {
+      const result = await actions.inspect({ action: "marketplace_sources" });
+      if (!choices.isConnected || actions.disposed.aborted) return;
+      const items = list(result.items).map(object);
+      for (const item of items) {
+        const adding = item.operation === "add";
+        const entry = el("section", "subpanel stack stack--tight");
+        const label = adding ? tr("注册本地市场", "Register marketplace") : tr("取消市场注册", "Unregister marketplace");
+        const warning = adding ? tr("将把这个本地目录注册为持续更新的插件来源。只添加你信任的目录。此操作不会安装插件。",
+          "This local folder becomes a live source of plugins. Register only a trusted folder. No plugin will be installed.")
+          : tr("只清除此市场的用户配置项。源目录和缓存会保留。Codex 仍可能自动发现当前项目的市场。",
+            "Only this profile entry will be cleared. Source files and caches are kept. Codex can still discover the current project's marketplace.");
+        const plugins = list(item.plugins).map(str).join(", ");
+        entry.append(el("h4", "break", str(item.name)), el("code", "break small", str(item.folder)), note(plugins),
+          button(label, () => {
+            if (confirm([label + " · " + item.name + "?", actions.cwd, str(item.folder), plugins, profileWarning, warning].join("\n"))) {
+              actions.run("marketplace_change", { id: item.id, operation: item.operation, confirmProfile: true });
+            }
+          }, "small"));
+        choices.append(entry);
+      }
+      notice(noticeArea, items.length ? "" : tr("未找到可管理的本地市场。", "No eligible local marketplaces found."));
+      if (result.truncated) choices.append(note(tr("部分目录已跳过。请检查权限、已安装插件和同名来源，或直接打开市场目录。",
+        "Some folders were skipped. Check permissions, installed plugins and duplicate names, or open the marketplace folder directly.")));
+    } catch (error) { notice(noticeArea, errorText(error)); }
+    finally { scan.disabled = false; }
+  }
+  return section("marketplace-sources", tr("本地市场注册", "Local marketplace registrations"),
+    note(actions.cwd), note(tr("检查当前目录及两级子目录中的本地插件市场。注册会影响所有使用此配置的会话。取消注册前请先卸载该市场的插件。",
+      "Check the current folder and two levels of subfolders. Registration affects all sessions using this profile. Uninstall this marketplace’s plugins before unregistering.")),
+    scan, noticeArea, choices);
+}
+
+export function resourceGroup(kind: "plugins" | "marketplace" | "mcp" | "apps" | "experimental" | "providers" | "profiles" | "layers" | "warnings" | "hooks", label: string, actions: PanelActions, local = false) {
   const body = el("div", "provider-list stack stack--tight");
   const feedback = note("");
   feedback.setAttribute("role", "status");
@@ -295,6 +390,7 @@ export function resourceGroup(kind: "plugins" | "marketplace" | "mcp" | "apps" |
     if (kind === "marketplace") feedback.before(note(tr(
       "列出 Codex 已发现的本地市场和缓存。打开详情后可管理符合条件的本地包。Git、npm 和远程包请在本机 Codex 中安装。",
       "Browse local marketplaces and cached catalogs discovered by Codex. Open details to manage eligible local packages. Use local Codex to install Git, npm and remote packages.")));
+    if (kind === "marketplace" && local) feedback.before(marketplaceSources(actions));
     feedback.before(field(tr("搜索已加载的插件和市场", "Search loaded plugins and marketplaces"), search));
     refresh.before(more);
     search.addEventListener("input", filter);

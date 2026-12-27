@@ -4,9 +4,9 @@ const id = z.string().min(1).max(200).regex(/^[\w.-]+$/u);
 const opaque = z.string().regex(/^[0-9a-f]{64}$/u);
 const confirmProfile = z.literal(true);
 export const profileMutation = (action: unknown) =>
-  ["skill_toggle", "plugin_manage", "mcp_toggle", "mcp_login", "mcp_reload", "provider_default", "experimental_toggle", "import_project"].includes(String(action));
+  ["skill_toggle", "plugin_manage", "mcp_toggle", "mcp_login", "mcp_reload", "provider_default", "experimental_toggle", "import_project", "marketplace_change"].includes(String(action));
 export const providerInspection = (action: unknown) =>
-  ["resources", "plugin_read", "mcp_login_status", "provider_review", "export_markdown", "import_inventory"].includes(String(action));
+  ["resources", "plugin_read", "mcp_login_status", "provider_review", "export_markdown", "import_inventory", "marketplace_sources"].includes(String(action));
 const prompt = z.string().max(200_000).refine(text => text.trim().length > 0 && !text.includes("\0"));
 
 export const providerSettings = z.strictObject({
@@ -50,6 +50,9 @@ export const providerControl = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("mcp_toggle"), id: opaque, enabled: z.boolean(), confirmProfile }),
   z.strictObject({ action: z.literal("mcp_login"), id: opaque, confirmProfile }),
   z.strictObject({ action: z.literal("mcp_login_status"), attempt: z.uuid() }),
+  z.strictObject({ action: z.literal("mcp_resource_read"), id: opaque, confirmRead: z.literal(true) }),
+  z.strictObject({ action: z.literal("marketplace_sources") }),
+  z.strictObject({ action: z.literal("marketplace_change"), id: opaque, operation: z.enum(["add", "remove"]), confirmProfile }),
   z.strictObject({ action: z.literal("provider_review"), id: opaque }),
   z.strictObject({ action: z.literal("import_inventory"), source: z.enum(["claude-code", "cursor"]) }),
   z.strictObject({ action: z.literal("import_project"), source: z.enum(["claude-code", "cursor"]), id: opaque, confirmProject: z.literal(true) }),

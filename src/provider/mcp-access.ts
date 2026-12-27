@@ -21,7 +21,7 @@ export function mcpAccess(row: WireObject, profile: Profile, sign: (body: unknow
   const id = sign(["mcp", name, row.environmentId, profile.identity, enabled, endpoint]);
   if (!endpoint) {
     if (row.httpUrl !== null || row.httpOrigin !== null || !str(effective.command) || effective.command !== user.command) return;
-    return { id, enabled, transport: "stdio" };
+    return { id, enabled, transport: "stdio", canPreview: true };
   }
   const url = URL.parse(endpoint);
   if (!url || !trusted(url) || user.url !== endpoint || row.httpUrl !== endpoint || row.httpOrigin !== url.origin) return;
@@ -30,7 +30,9 @@ export function mcpAccess(row: WireObject, profile: Profile, sign: (body: unknow
     !profile.config.mcp_enterprise_managed_auth && !profile.config.mcp_oauth_callback_url && profile.config.mcp_oauth_credentials_store !== "disabled" &&
     !["bearer_token_env_var", "bearer_token", "http_headers", "env_http_headers", "auth", "oauth", "oauth_client_id"]
       .some(key => effective[key] != null || user[key] != null);
-  return { id, enabled, transport: "http", origin: url.origin, canLogin };
+  const canPreview = loopback(url) && !url.search && !["bearer_token_env_var", "bearer_token", "http_headers",
+    "env_http_headers", "auth", "oauth", "oauth_client_id"].some(key => effective[key] != null || user[key] != null);
+  return { id, enabled, transport: "http", origin: url.origin, canLogin, canPreview };
 }
 
 // Only offer a PKCE flow issued on the selected origin with a native loopback

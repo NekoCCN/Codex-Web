@@ -100,15 +100,23 @@ enabled = true
 
 用 `/plugins`、`/marketplace`、`/mcp` 或 `/apps` 打开「工作区 → 配置、技能与扩展」中的对应列表。应用显示安装、启用和访问状态。插件市场按当前工作目录读取 [Codex 已发现的本地目录和缓存](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/plugins.rs#L563-L645)，不请求远程刷新。可搜索已加载的条目并加载后续页面。「查看详情」列出说明、来源、可用性、技能、钩子、应用、MCP 服务和计划任务名称。
 
+**注册项目中的本地市场。** 打开 `/marketplace`，展开「本地市场注册」，点「检查本地市场」。核对相对目录、市场名和插件名，确认「注册本地市场」。[Codex 直接注册所选目录](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core-plugins/src/marketplace_add.rs#L105-L157)，不会自动安装插件。注册影响共用该配置的所有会话，后续目录变更可能改变插件来源。只注册能持续信任的目录。
+
+- 检查范围为当前会话目录和两级可见子目录。最多检查 96 个目录、列出 32 个市场，每个市场最多 32 个插件。支持 `.agents/plugins/marketplace.json` 或同目录的 `api_marketplace.json`，插件包须使用 `./` 开头的本地子目录。存在链接、同名冲突、远程来源、受管设置或无法核对的文件时会跳过。清单 5 分钟内有效，提交前会复查目录、插件包、已发现的市场和配置。
+- 要撤销注册，请先卸载此市场的插件，再次检查并选择「取消市场注册」。网页用 `config/value/write` 校验配置版本，仅清除此市场的注册项，保留源目录和缓存。直接调用 [`marketplace/remove` 还可能删除同名快照](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core-plugins/src/marketplace_remove.rs#L81-L132)。项目根目录的市场仍可能被 Codex 自动发现。
+- [`marketplace/upgrade` 仅处理 Git 市场](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core-plugins/src/marketplace_upgrade.rs#L216-L238)。Codex 0.180.0 的 `plugin/search` 在 `workspace` 范围[跳过本地目录](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/plugins/search.rs#L138-L155)，还可能[将搜索词发送到远程目录](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/plugins/search.rs#L55-L100)。网页只在已加载的条目中筛选，不接收仓库地址或命令。
+
 **插件有两种作用范围。** 「本会话停用」只改 [原生线程的禁用列表](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md#thread-plugin-settings)。停用后该插件的技能从本会话命令列表移除，已加载的工具和共用的应用仍可能可用。此开关不能用于权限隔离。
 
 插件详情里的「安装插件」「卸载插件」和「在配置中启用／停用」会影响共用 Codex 用户配置的会话和终端。仅允许核实过的本地市场、包目录和安装缓存。Git、npm、远程共享包、受管包、存在路径别名或来源冲突的条目请在本机 Codex 中管理。[安装或启用插件](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/plugins.rs#L1554-L1668)可能执行第三方代码、连接网络或触发授权。仅安装信任且检查过的包。[卸载](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core-plugins/src/manager.rs#L2839-L2870)会删除本地缓存和该插件的设置，不会撤销已授予的外部权限。
 
 **MCP 配置和当前连接状态分别显示。** 服务详情包括认证状态、工具说明、资源名称和模板。只有能与基础用户配置唯一匹配的服务可在配置中启停。本机核对 HTTP 服务时显示协议、主机和端口，列表隐藏启动命令、完整端点、资源 URI 和输入默认值。「重新加载 MCP」可能启动已配置的程序或连接网络服务，需单独确认。
 
+**单项预览 MCP 文本。** 在 `/mcp` 的资源下点「预览文本」，核对服务和资源名并确认，工作台才会[请求该资源一次](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/mcp_processor.rs#L660-L764)。仅支持已连接、无需认证的本机 stdio 或回环 HTTP 服务列出的具体资源。只接受受限的自定义资源标识和不超过 32 KiB 的单条 `text/plain` 或 `text/markdown` 文本。模板、任意 URI、二进制、返回多项或包含疑似凭据时不预览。网页按纯文本显示，不解析 HTML、调用工具或发送给模型。点「清除预览」或折叠面板可清空正文。服务仍可能读取本机数据或联网，内容筛查不能识别所有敏感信息，请只读取可信的非敏感资源。
+
 对支持的 HTTP 服务点「登录 MCP」，确认服务地址，再点「打开授权页面」。仅发起请求的页面取得链接。网页仅接受与所选服务同源、带 PKCE 和本机回调的 [Codex 原生授权流程](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/mcp_processor.rs#L160-L408)。凭据由本机 Codex 保存。关闭页面隐藏链接，原生请求仍可等待至 3 分钟超时。自定义回调、跨域身份提供商及企业登录请在本机 CLI 处理。
 
-安装、卸载、修改插件或 MCP 用户配置、开始 MCP 授权，都要求本机直连前台独立工作台。后台托管服务在本机直连时仍可使用原有的会话插件开关和 MCP 重新加载。代理和共享连接仅可查看相应清单。确认前请结束其他回合、审批和队列。独立运行的 CLI 可能同时改写配置，原生安装与卸载接口不支持版本条件。工作台会在操作前后核对状态，若未确认请先刷新检查，再决定是否重试。已加载的会话可能需要重新打开。
+检查或修改市场注册、安装卸载插件、修改插件或 MCP 用户配置、预览资源和开始 MCP 授权，都要求本机直连前台独立工作台。后台托管服务在本机直连时仍可使用原有的会话插件开关和 MCP 重新加载。代理和共享连接仅可查看相应清单。确认前请结束其他回合、审批和队列。原生注册、安装与卸载接口不支持版本条件，请避免同时在独立 CLI 中修改配置和来源。工作台会在操作前后核对状态，若未确认请先刷新检查，再决定是否重试。已加载的会话可能需要重新打开。
 
 ## 技能
 

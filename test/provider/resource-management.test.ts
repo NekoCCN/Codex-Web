@@ -8,7 +8,7 @@ import { Resources } from "../../src/provider/resources.ts";
 import type { Rpc } from "../../src/provider/rpc.ts";
 import { http } from "../codex-http.ts";
 import { loopback } from "./loopback.ts";
-import { addLocalPlugin, addSettings, localOAuth } from "./management-fixture.ts";
+import { addLocalPlugin, addPreviewServer, addProjectMarket, addSettings, localOAuth } from "./management-fixture.ts";
 import { setupResources } from "./resources-fixture.ts";
 
 const native = test.skipIf(!Bun.which("codex"));
@@ -29,8 +29,8 @@ async function connect(app: App, cwd: string) {
     if (!row) throw new Error("Missing " + name);
     return row;
   };
-  const plugin = async (operation: string, marketplace = false) => {
-    const row = await find(marketplace ? "marketplace" : "plugins", "demo");
+  const plugin = async (operation: string, marketplace = false, name = "demo") => {
+    const row = await find(marketplace ? "marketplace" : "plugins", name);
     const { id } = row;
     const read = { action: "plugin_read", id, marketplace };
     const details = await run(read);
@@ -161,6 +161,9 @@ native("Managed services keep existing session controls but withhold new profile
       await a.run({ action: "plugin_manage", id, marketplace: true, revision: id, operation: "install", confirmProfile: true }, 403);
       await a.run({ action: "mcp_toggle", id, enabled: true, confirmProfile: true }, 403);
       await a.run({ action: "mcp_login", id, confirmProfile: true }, 403);
+      await a.run({ action: "mcp_resource_read", id, confirmRead: true }, 403);
+      await a.run({ action: "marketplace_sources" }, 403);
+      await a.run({ action: "marketplace_change", id, operation: "add", confirmProfile: true }, 403);
     } finally { await app.stop(); }
   } finally { await f.close(); }
 }, 25_000);
@@ -185,6 +188,112 @@ test("Native warning and hook histories isolate threads, cap entries and omit pa
   for (let i = 0; i < 600; i++) diagnostics.receive("warning", { threadId: "a", message: "Repeated " + i });
   expect((await diagnostics.warnings("a", true)).items).toHaveLength(100);
 });
+
+native("Project marketplace registration is confirmed, bound to a trusted source and removable without deleting files or snapshots", async () => {
+  const f = await loopback();
+  try {
+    const { path, config } = await setupResources(f);
+    const market = await addProjectMarket(f);
+    const app = await http(f);
+    try {
+      const a = await connect(app, f.cwd), b = await connect(app, f.cwd);
+      const scan = { action: "marketplace_sources" };
+      const select = async () => {
+        const data = await a.run(scan);
+        expect(JSON.stringify(data)).not.toContain(f.root);
+        const first = record(array(data.items)[0]);
+        expect(first).toMatchObject({ name: "manual-market", folder: join("packages", "本机 市场"), plugins: ["notes"] });
+        return { action: "marketplace_change", operation: first.operation, id: first.id, confirmProfile: true };
+      };
+      const adding = await select();
+      expect(adding.operation).toBe("add");
+      await a.forwarded(scan);
+      await a.forwarded(adding);
+      await a.run({ ...scan, source: market.root }, 400);
+      await a.run({ ...adding, source: "https://example.invalid/" }, 400);
+      await a.run({ ...adding, confirmProfile: false }, 400);
+      await b.run(adding, 409);
+      await a.run({ ...adding, operation: "remove" }, 409);
+      const stale = await select();
+      await appendFile(market.plugin, "\n");
+      await a.run(stale, 409);
+      expect(await Bun.file(path).text()).toBe(config);
+      const current = await select();
+      expect(await a.run(current)).toEqual({ ok: true });
+      await a.run(current, 409);
+      expect(await Bun.file(path).text()).toContain(market.root);
+      const notes = await a.plugin("install", true, "notes");
+      expect(notes.row).toMatchObject({ installed: false, location: "project", market: "manual-market" });
+      expect(notes.details.revision).toMatch(/^[0-9a-f]{64}$/u);
+      expect(await a.run(notes.write)).toEqual({ ok: true });
+      expect(array((await a.run(scan)).items)).toHaveLength(0);
+      expect(await a.run((await a.plugin("uninstall", false, "notes")).write)).toEqual({ ok: true });
+      const snapshot = join(f.profile, ".tmp/marketplaces/manual-market/keep.txt");
+      await Bun.write(snapshot, "retain");
+      const remove = await select();
+      expect(remove.operation).toBe("remove");
+      await a.run({ ...remove, marketplaceName: "other" }, 400);
+      expect(await a.run(remove)).toEqual({ ok: true });
+      await a.run(remove, 409);
+      expect(await Bun.file(path).text()).not.toContain("manual-market");
+      expect(await Bun.file(path).text()).toContain("fixture@local");
+      expect(await Bun.file(market.file).text()).toBe(market.manifest);
+      expect(await Bun.file(market.plugin).exists()).toBe(true);
+      expect(await Bun.file(snapshot).text()).toBe("retain");
+      expect(array((await a.run(scan)).items)).toHaveLength(0);
+      expect(f.requests).toHaveLength(0);
+    } finally { await app.stop(); }
+  } finally { await f.close(); }
+}, 25_000);
+
+native("Marketplace registration rechecks auto-discovered home names even without a config entry", async () => {
+  const f = await loopback();
+  try {
+    await addProjectMarket(f);
+    const path = join(f.profile, "config.toml");
+    const config = await Bun.file(path).text();
+    const app = await http(f);
+    try {
+      const a = await connect(app, f.cwd);
+      const scan = { action: "marketplace_sources" };
+      const offer = record(array((await a.run(scan)).items)[0]);
+      expect(offer.name).toBe("manual-market");
+      await addProjectMarket({ ...f, cwd: f.root }, ".", "manual-market");
+      await a.run({ action: "marketplace_change", operation: "add", id: offer.id, confirmProfile: true }, 409);
+      expect(await a.run(scan)).toEqual({ items: [], truncated: true });
+      expect(await Bun.file(path).text()).toBe(config);
+    } finally { await app.stop(); }
+  } finally { await f.close(); }
+}, 25_000);
+
+test.skipIf(!Bun.which("codex") || process.platform === "win32")("Marketplace scan rejects linked, remote, ambiguous and out-of-project sources", async () => {
+  const f = await loopback();
+  try {
+    const { path, config } = await setupResources(f);
+    await addProjectMarket(f, "other", "same-name");
+    await addProjectMarket(f, "collision", "Same-Name");
+    await addProjectMarket(f, "outside", "outside", "./../other/notes");
+    const remote = await addProjectMarket(f, "remote", "network");
+    await Bun.write(remote.file, JSON.stringify({ name: "network", plugins: [{ name: "remote", source: { source: "url", url: "https://example.invalid/" } }] }));
+    const linked = await addProjectMarket(f, "redirect", "redirect");
+    await symlink(f.profile, join(linked.root, "notes", "linked"));
+    await symlink(f.root, join(f.cwd, "alias"));
+    const app = await http(f);
+    try {
+      const a = await connect(app, f.cwd);
+      const scan = { action: "marketplace_sources" };
+      expect(await a.run(scan)).toEqual({ items: [], truncated: true });
+      const source = await addProjectMarket(f);
+      const add = record(array((await a.run(scan)).items)[0]);
+      expect(add.name).toBe("manual-market");
+      await rename(source.root, join(f.root, "saved"));
+      await symlink(join(f.root, "saved"), source.root);
+      await a.run({ action: "marketplace_change", operation: "add", id: add.id, confirmProfile: true }, 409);
+      expect(await Bun.file(path).text()).toBe(config);
+      expect(f.requests).toHaveLength(0);
+    } finally { await app.stop(); }
+  } finally { await f.close(); }
+}, 25_000);
 
 native("Local marketplace validates package, session and confirmed profile across install, disable, enable and uninstall", async () => {
   const f = await loopback();
@@ -231,6 +340,46 @@ native("Local marketplace validates package, session and confirmed profile acros
     } finally { await app.stop(); }
   } finally { await f.close(); }
 }, 30_000);
+
+native("MCP reads exactly one confirmed listed text and refuses changed registration, credentials, binary or mismatched results", async () => {
+  const f = await loopback();
+  try {
+    const calls = await addPreviewServer(f);
+    const app = await http(f);
+    try {
+      const a = await connect(app, f.cwd), b = await connect(app, f.cwd);
+      const mcp = await a.find("mcp", "manual");
+      const entries = array(mcp.resources).map(record);
+      expect(JSON.stringify(entries)).not.toMatch(/manual:|outside|PRIVATE_FIXTURE/u);
+      const remote = await a.forwarded({ action: "resources", kind: "mcp" }, 200);
+      expect(JSON.stringify(remote)).not.toContain('"id":');
+      const item = (name: string) => entries.find(row => row.name === name)!;
+      const read = (name: string) => ({ action: "mcp_resource_read", confirmRead: true, id: item(name).id });
+      for (const name of ["binary", "large", "unlisted", "Section"]) expect(item(name).id).toBeUndefined();
+      const input = read("intro");
+      expect(input.id).toMatch(/^[a-f0-9]{64}$/u);
+      await a.forwarded(input);
+      await b.run(input, 409);
+      await a.run({ ...input, confirmRead: false }, 400);
+      await a.run({ ...input, uri: "file:///outside" }, 400);
+      await a.run({ ...input, server: "manual", _meta: {} }, 400);
+      await a.run({ ...input, id: mcp.id }, 409);
+      expect(await calls().exists()).toBe(false);
+      expect(await a.run(input)).toEqual({ text: "Notes <b>plain</b>\n# Local manual 你好" });
+      expect(await calls().text()).toBe("manual://guides/intro\n");
+      for (const name of ["attachment", "oversize", "sensitive", "redirected", "multiple", "format", "escape", "mixed"]) {
+        const refused = await a.run(read(name), 409);
+        expect(refused.code).toBe("mcp_resource_unavailable");
+        expect(JSON.stringify(refused)).not.toMatch(/manual:|PRIVATE_FIXTURE|outside|plain|SGVs/u);
+      }
+      const before = await calls().text();
+      await appendFile(join(f.profile, "config.toml"), "\n# new profile version\n");
+      await a.run(read("changed"), 409);
+      expect(await calls().text()).toBe(before);
+      expect(f.requests).toHaveLength(0);
+    } finally { await app.stop(); }
+  } finally { await f.close(); }
+}, 25_000);
 
 native("MCP settings are bound to a direct user registration, revalidated, persisted and reloaded only with confirmation", async () => {
   const f = await loopback();

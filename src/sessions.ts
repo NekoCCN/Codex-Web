@@ -1589,10 +1589,10 @@ export class Sessions {
     };
     await this.#requireRowWorkspace(row);
     check();
-    if (method === "provider_action" && (fields.action === "import_inventory" || fields.action === "import_project")) {
+    if (method === "provider_action" && ["import_inventory", "import_project", "marketplace_change", "marketplace_sources"].includes(String(fields.action))) {
       const protectedDirs = [dirname(this.#directory), ...(this.hostGuard?.profileDir ? [this.hostGuard.profileDir] : [])];
       if (protectedDirs.some(dir => dir === live.cwd || live.cwd.startsWith(dir + sep) || dir.startsWith(live.cwd + sep))) {
-        throw new WebError(403, "import_unsafe", "工作台数据目录或 Codex 配置目录不能用于项目导入。");
+        throw new WebError(403, "import_unsafe", "工作台数据目录或 Codex 配置目录不能用于此操作。");
       }
     }
     const write = method !== "get_workspace_roots" && method !== "get_thread_tool" && method !== "provider_options" &&
@@ -1605,7 +1605,7 @@ export class Sessions {
     }
     if (write && (this.#extensionCommands.has(id) || this.#modelWrites.has(id))) throw extensionBusy();
     if (write && (method === "provider_configure" || method === "set_workspace_roots" || method === "sample_thread" ||
-        profileMutation(fields.action) || ["report", "review", "plugin_toggle"].includes(String(fields.action)))) {
+        profileMutation(fields.action) || ["report", "review", "plugin_toggle", "mcp_resource_read"].includes(String(fields.action)))) {
       if (live.running || row.archived || this.#actionWrites.has(live)) throw extensionBusy();
     }
     const pending = this.engine.requestExisting(method, { ...fields, sessionId: live.route }, method === "sample_thread" ? 165_000 : 60_000);

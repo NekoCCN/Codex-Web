@@ -3,6 +3,25 @@ import type { loopback } from "./loopback.ts";
 
 type Fixture = Awaited<ReturnType<typeof loopback>>;
 
+export async function addProjectMarket(f: Fixture, folder = "packages/本机 市场", name = "manual-market", reference = "./notes") {
+  const root = join(f.cwd, folder);
+  const file = join(root, ".agents/plugins/marketplace.json");
+  const plugin = join(root, "notes/.codex-plugin/plugin.json");
+  const manifest = JSON.stringify({ name, plugins: [{ name: "notes", source: { source: "local", path: reference } }] });
+  await Bun.write(file, manifest);
+  await Bun.write(plugin, JSON.stringify({ name: "notes", version: "0.1.0", description: "Project market notes" }));
+  return { root, file, plugin, manifest };
+}
+
+export async function addPreviewServer(f: Fixture) {
+  const file = join(f.profile, "config.toml");
+  const calls = join(f.root, "preview-reads.log");
+  const args = ["--no-env-file", join(import.meta.dir, "mcp-preview-fixture.ts"), calls];
+  await Bun.write(file, await Bun.file(file).text() + "\n[mcp_servers.manual]\ncommand = " +
+    JSON.stringify(process.execPath) + "\nargs = " + JSON.stringify(args) + "\n");
+  return () => Bun.file(calls);
+}
+
 export async function addSettings(f: Fixture) {
   const file = join(f.profile, "config.toml");
   const base = await Bun.file(file).text();

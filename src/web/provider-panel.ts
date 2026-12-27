@@ -134,6 +134,9 @@ export function bindProviderPanel(api: Api, providerControls: (state: Wire, acti
       }
       report(confirmed && input?.action === "skill_toggle" ? tr("技能配置已保存，请新建会话使用更改。", "Skill settings saved. Start a new session to apply changes.")
         : confirmed && input?.action === "plugin_manage" ? tr("插件配置已保存。已加载的会话可能需要重开。", "Plugin settings saved. Loaded sessions may need to be reopened.")
+        : confirmed && input?.action === "marketplace_change" ? input.operation === "add"
+          ? tr("本地市场已注册。", "Local marketplace registered.")
+          : tr("已取消注册，源目录和缓存已保留。", "Marketplace unregistered. Source files and caches kept.")
         : confirmed && input?.action === "mcp_toggle" ? tr("MCP 配置已保存。请核对状态，必要时重新加载 MCP。", "MCP settings saved. Check the status and reload MCP if needed.")
         : confirmed && input?.action === "experimental_toggle" ? tr("运行时设置已更新。重启 Codex 后恢复原配置。", "Runtime settings updated. Restart Codex to restore configured values.")
         : confirmed && input?.action === "provider_default" ? tr("新会话的默认提供商已更新。当前会话保持原样。", "Default provider updated for new sessions. This session is unchanged.")

@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { array, record, WebError, type WireObject } from "../protocol.ts";
 import type { ResourceChange } from "./controls.ts";
 import { mcpAccess, type McpLogin } from "./mcp-access.ts";
+import { readResourceText, resourceHandle } from "./mcp-text.ts";
 import { str } from "./projection.ts";
 import { changed, marketLocation, pluginIdentity, readProfile, setEnabled, unconfirmed,
   type Plugin, type Profile, type ProfileRoot } from "./resource-profile.ts";
@@ -106,14 +107,33 @@ export class Resources {
       for (const [rows, template] of [[concrete, false], [templates, true]] as const) {
         for (const item of rows.slice(0, entryLimit)) {
           if (resources.length === entryLimit) break;
-          const info = detail(record(item), template);
-          if (info) resources.push(info);
+          const data = record(item);
+          const info = detail(data, template);
+          if (info) {
+            const id = !template && info.name === data.name && resourceHandle(row, access, data, this.#sign);
+            resources.push(id ? Object.assign(info, { id }) : info);
+          }
         }
       }
       const truncated = !!row.toolsError || toolRows.length !== tools.length || concrete.length + templates.length !== resources.length;
-      return [{ name, status, authStatus, tools, resources, truncated, ...access }];
+      const { canPreview, ...registration } = access ?? {};
+      return [{ name, status, authStatus, tools, resources, truncated, ...registration }];
     });
     return bounded(result, page.truncated);
+  }
+
+  async readText(id: string) {
+    const profile = await this.#profile();
+    const { rows } = await this.#registrations(profile);
+    for (const { row, access } of rows) {
+      for (const item of array(row.resources).slice(0, entryLimit).map(record)) {
+        if (resourceHandle(row, access, item, this.#sign) !== id) continue;
+        const value = await readResourceText(this.rpc, this.threadId, row, item);
+        if (JSON.stringify((await this.#profile()).identity) !== JSON.stringify(profile.identity)) throw changed();
+        return value;
+      }
+    }
+    throw changed();
   }
 
   async #plugins(marketplace = false) {

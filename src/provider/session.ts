@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { localEnvironment, nativeWorkspaceRoots, rootsChanged, validWorkspaceRoot } from "../workspace-roots.ts";
 import { array, pick, record, WebError, type WireObject } from "../protocol.ts";
 import { Catalog, levelName, modelRow, planOverride, settingsUpdate, settingsView, type Model, type PlanSource } from "./catalog.ts";
-import { providerControl, providerSettings, type ProviderControl, type ProviderOptions, type ResourceChange } from "./controls.ts";
+import { providerControl, providerSettings, type ProviderControl, type ProviderOptions } from "./controls.ts";
 import { makeDialog, type Dialog } from "./dialogs.ts";
 import { checkThread, readInstructions, rememberPlan, saveBinding, type Binding } from "./history.ts";
 import { Items } from "./items.ts";
@@ -13,6 +13,7 @@ import { inputText, markdownConversation, projectPlan, str, title, userInput, us
 import { disabledIds, Resources } from "./resources.ts";
 import { RuntimeSettings } from "./runtime-settings.ts";
 import { ProjectImport } from "./project-import.ts";
+import { LocalMarkets } from "./local-market.ts";
 import { ThreadTools, threadToolRequest } from "./thread-tools.ts";
 import { busy, codexError, disconnected, invalidReply, type Rpc } from "./rpc.ts";
 
@@ -36,6 +37,7 @@ export class Session {
   readonly #resources: Resources;
   readonly #runtime: RuntimeSettings;
   readonly #import: ProjectImport;
+  readonly #markets: LocalMarkets;
   readonly #threadTools: ThreadTools;
   readonly #emit: (frame: WireObject) => void;
   readonly #binding: Binding;
@@ -74,6 +76,7 @@ export class Session {
     this.#resources = new Resources(catalog.rpc, binding.id, binding.cwd, catalog.skillProfile);
     this.#runtime = new RuntimeSettings(catalog, binding.id, binding.cwd);
     this.#import = new ProjectImport(catalog, binding.cwd);
+    this.#markets = new LocalMarkets(catalog, binding.cwd);
     this.#threadTools = new ThreadTools(catalog.rpc, binding.id);
     this.#name = title(record(started.thread).name);
     this.#autoTitle = autoTitle && !child && !timeline.entries.some(row => row.message?.role === "user");
@@ -533,9 +536,8 @@ export class Session {
     return { success: turn.status === "completed", aborted: turn.status === "interrupted" };
   }
 
-  async #control(input: Exclude<ProviderControl, ResourceChange | { action: "resources" | "plugin_read" | "plugin_toggle" | "skill_toggle" |
-    "mcp_login_status" | "provider_review" | "provider_default" | "experimental_toggle" | "import_inventory" |
-    "import_project" | "export_markdown" | "report" }>): Promise<WireObject> {
+  async #control(input: Extract<ProviderControl, { action: "goal" | "goal_clear" | "memory" | "review" |
+    "terminals_clean" | "terminal_stop" | "queue_start" | "queue_delete" | "queue_update" | "queue_reorder" }>): Promise<WireObject> {
     const threadId = this.id;
     switch (input.action) {
       case "goal": {
@@ -805,6 +807,17 @@ export class Session {
           return this.#resources.list(action.kind, local ? disabledIds(this.#settings) : undefined, action.offset, local);
         }
         if (action.action === "plugin_read") return this.#resources.read(action.id, action.marketplace, local);
+        if (action.action === "marketplace_sources" || action.action === "marketplace_change") {
+          if (!local || !this.#catalog.skillProfile) throw new WebError(403, "local_only", "市场注册仅限本机直连独立 Codex。");
+          if (action.action === "marketplace_sources") return this.#markets.list();
+          if (!this.idle) throw busy();
+          return this.#modify(() => this.#markets.change(action.id, action.operation));
+        }
+        if (action.action === "mcp_resource_read") {
+          if (!local || !this.#catalog.skillProfile) throw new WebError(403, "local_only", "资源读取仅限本机直连独立 Codex。");
+          if (!this.idle || this.#catalog.mcpLogin.pending) throw busy();
+          return this.#modify(() => this.#resources.readText(action.id));
+        }
         if (action.action === "import_inventory" || action.action === "import_project") {
           if (!local || !this.#catalog.skillProfile) throw new WebError(403, "local_only", "项目导入仅限本机直连独立 Codex。");
           if (action.action === "import_inventory") return this.#import.inventory(action.source);
