@@ -1,0 +1,35 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "pulsing-dot",
+        "value": "*",
+        "files": [
+          "public/index.html"
+        ],
+        "createdAt": "2026-12-27T19:12:33.250Z",
+        "reason": "Agent review: Both matches split the same OMO-Web live thinking selector. transcript.ts sets data-thinking-live only on an active tail. Reduced motion disables it."
+      },
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "public/index.html"
+        ],
+        "createdAt": "2026-12-27T19:12:33.256Z",
+        "reason": "Agent review: OMO-Web reply-signal is a non-text streaming progress bar. It pauses offscreen and is removed when the response ends."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "public/index.html"
+        ],
+        "createdAt": "2026-12-27T19:12:33.263Z",
+        "reason": "Agent review: Preserved OMO-Web status cues for closing, close failure, removal status and the pressed GenUI option, all tied to explicit state."
+      }
+    ]
+  }
+}

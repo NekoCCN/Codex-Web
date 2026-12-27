@@ -2638,8 +2638,12 @@ button.workspace-entry { color: var(--accent); }
   border-radius: var(--r2);
 }
 .pi-palette-preview .stack { border: var(--stroke) solid var(--line); }
-.pi-palette-preview .row { border-inline-start: var(--s1) solid currentColor; }
-.pi-palette-preview .row span { inline-size: var(--s8); block-size: var(--s5); border-radius: var(--r1); }
+.pi-palette-preview .row span {
+  inline-size: var(--s8);
+  block-size: var(--s5);
+  border: var(--focus) solid currentColor;
+  border-radius: var(--r1);
+}
 @media (max-width: 32rem) {
   .bridge-row { grid-template-columns: minmax(0, 1fr); }
   .bridge-row > p { max-inline-size: none; text-align: start; }
