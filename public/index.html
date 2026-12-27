@@ -202,6 +202,7 @@
                   <option value="fast" data-en="Fast">快速</option>
                 </select>
               </label>
+              <button type="button" id="display-preferences" class="button button--quiet small" aria-haspopup="dialog" aria-controls="display-dialog" data-en="Tab title and status bar">标签页标题与状态栏</button>
             </div>
           </div>
         </div>
@@ -333,6 +334,7 @@
             <div class="row compose-signals">
               <p id="context-usage" class="small muted numerical" hidden></p>
               <p id="cache-usage" class="small muted numerical" hidden></p>
+              <p id="extra-status" class="small muted" hidden></p>
             </div>
             <div class="row compose-discovery">
               <div class="notice-receipts" id="notice-receipts"></div>
@@ -423,6 +425,7 @@
           <div id="runtime-profile" class="runtime-panel stack" role="tabpanel" aria-labelledby="runtime-open-profile" tabindex="0" hidden></div>
         </div>
         <div id="runtime-capabilities" class="runtime-panel stack" role="tabpanel" aria-labelledby="runtime-open-capabilities" tabindex="0" hidden>
+          <button type="button" class="button" id="peer-plugins" aria-haspopup="dialog" aria-controls="plugin-bridge-dialog" data-en="Browse Pi plugins" hidden>使用 Pi 插件</button>
           <section id="acp-capability" class="subpanel stack stack--tight acp-context" aria-labelledby="acp-settings" hidden>
             <h3><button type="button" class="button button--quiet" id="acp-settings" data-manifest="CODEX_WEB_ACP_MANIFEST" aria-controls="acp-backend-panel" aria-expanded="false" data-en="ACP backends">ACP 后端</button></h3>
             <div id="acp-backend-panel" hidden></div>
@@ -496,12 +499,44 @@
       </div>
     </div>
   </dialog>
+  <dialog id="plugin-bridge-dialog" aria-labelledby="plugin-bridge-title">
+    <div class="stack">
+      <header class="row row--between"><h2 id="plugin-bridge-title" data-en="Pi plugins">Pi 插件</h2>
+        <button type="button" class="button button--quiet" data-close data-en="Close">关闭</button></header>
+      <div class="bridge-content stack stack--tight"></div>
+    </div>
+  </dialog>
   <dialog id="account-dialog" aria-labelledby="account-title">
     <div class="stack">
       <header class="row row--between"><h2 id="account-title" data-en="Codex account">Codex 账号</h2>
         <button type="button" class="button button--quiet" id="account-close" data-en="Close">关闭</button></header>
       <div id="account-body" class="stack"></div>
     </div>
+  </dialog>
+  <dialog id="display-dialog" aria-labelledby="display-heading">
+    <form id="display-form" class="stack">
+      <h2 id="display-heading" data-en="Tab title and status bar">标签页标题与状态栏</h2>
+      <p class="small muted" data-en="Saved in this browser only. Tab titles may appear in browser history and during screen sharing.">仅在此浏览器保存。标签页标题可能出现在浏览器历史记录和共享屏幕中。</p>
+      <label class="field"><span data-en="Tab title (leave blank for default)">标签页标题（留空使用默认值）</span>
+        <input id="display-title" type="text" maxlength="64" autocomplete="off">
+      </label>
+      <fieldset class="stack stack--tight">
+        <legend data-en="Append to tab title">追加到标签页标题</legend>
+        <div id="display-tab-fields" class="display-fields"></div>
+        <p id="display-preview" class="small muted break" aria-live="polite"></p>
+      </fieldset>
+      <fieldset class="stack stack--tight">
+        <legend data-en="Status bar below the composer">输入框下方的状态栏</legend>
+        <div id="display-line-fields" class="display-fields"></div>
+        <p class="small muted" data-en="Items appear when data is available. Scroll sideways to see more.">有数据时显示所选项目，内容过长可横向滚动。</p>
+      </fieldset>
+      <p class="small error" role="alert" id="display-error" hidden></p>
+      <footer class="row">
+        <button type="button" class="button button--quiet" id="display-reset" data-en="Restore defaults">恢复默认</button>
+        <button type="button" class="button" id="display-cancel" data-en="Cancel">取消</button>
+        <button type="submit" class="button button--primary" id="display-apply" data-en="Apply">应用</button>
+      </footer>
+    </form>
   </dialog>
   <dialog id="new-dialog" aria-labelledby="new-title">
     <form id="new-form" class="stack">

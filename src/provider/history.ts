@@ -216,12 +216,17 @@ export async function branchThread(rpc: Rpc, fields: WireObject) {
   const index = selected === undefined ? users.length : users.findIndex(row => row.id === selected);
   if (index < 0 || (selected !== undefined && (history.truncated || users[index]?.turnId !== selected))) throw stale();
   const editorText = selected === undefined ? undefined : inputText(users[index]?.message?.content);
+  const target = fields.targetCwd === undefined ? source.cwd : str(fields.targetCwd);
+  if (!isAbsolute(target) || (target !== source.cwd && (selected !== undefined || rpc.socket))) throw stale();
   const result = await rpc.request("thread/fork", {
     threadId: source.id, beforeTurnId: selected, excludeTurns: true, deferGoalContinuation: true,
+    ...(target !== source.cwd && { cwd: target, runtimeWorkspaceRoots: [target] }),
   }, 60_000);
-  const fork = checkThread(result.thread, source.cwd);
+  const fork = checkThread(result.thread, target);
   if (fork.id === source.id) throw invalidReply();
   try {
+    if (target !== source.cwd && (result.cwd !== target || !Array.isArray(result.runtimeWorkspaceRoots) ||
+        result.runtimeWorkspaceRoots.length !== 1 || result.runtimeWorkspaceRoots[0] !== target)) throw invalidReply();
     if (fork.forkedFromId && fork.forkedFromId !== source.id) throw invalidReply();
     // Older servers may ignore beforeTurnId. Never publish a full clone as a branch at an earlier turn.
     if (selected !== undefined) {

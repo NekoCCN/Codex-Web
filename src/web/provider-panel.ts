@@ -2,9 +2,15 @@ import { sessionPath, type Api } from "./api.ts";
 import { byId, button, el, errorText, field, fold, notice, option, str, type Wire } from "./dom.ts";
 import { tr } from "./locale.ts";
 
+export type WorkspaceAction = "authorize" | "new" | "history" | "continue";
+
 export type PanelActions = {
   cwd: string;
+  disposed: AbortSignal;
+  threadTool: (input: Wire) => Promise<Wire>;
   changes: (path?: string) => Promise<Wire>;
+  worktrees: (input: Wire) => Promise<Wire>;
+  openWorkspace: (action: WorkspaceAction, cwd: string) => Promise<void>;
   inspect: (input: Wire) => Promise<Wire>;
   save: (settings: Wire) => void;
   run: (action: string, fields?: Wire) => void;
@@ -31,7 +37,8 @@ export function section(key: string, label: string, ...content: HTMLElement[]) {
   return node;
 }
 
-export function bindProviderPanel(api: Api, providerControls: (state: Wire, actions: PanelActions) => HTMLElement[]) {
+export function bindProviderPanel(api: Api, providerControls: (state: Wire, actions: PanelActions) => HTMLElement[],
+  openWorkspace: (id: string, action: WorkspaceAction, cwd: string) => Promise<void>) {
   const panel = byId("provider-panel", HTMLElement);
   const body = el("fieldset", "stack stack--tight");
   const status = el("p", "small muted");
@@ -42,6 +49,7 @@ export function bindProviderPanel(api: Api, providerControls: (state: Wire, acti
   panel.append(status, receipt, body);
   let active: { id: string; cwd: string; changed: () => void; draft: (text: string) => void } | undefined;
   let read: AbortController | undefined;
+  let controls: AbortController | undefined;
   let focusPanel: string | undefined;
 
   function clearReceipt() {
@@ -60,7 +68,7 @@ export function bindProviderPanel(api: Api, providerControls: (state: Wire, acti
     if (!owner || refresh.disabled) return;
     const path = sessionPath(owner.id) + "/provider";
     const opened = new Set([...body.querySelectorAll<HTMLDetailsElement>("details[open]")].map(item => item.dataset.panel));
-    const skillQuery = body.querySelector<HTMLInputElement>('[name="skill-search"]')?.value;
+    const searches = new Map([...body.querySelectorAll<HTMLInputElement>('input[type="search"][name]')].map(node => [node.name, node.value]));
     const focused = document.activeElement;
     const fieldName = focused instanceof HTMLInputElement || focused instanceof HTMLSelectElement ? focused.name : "";
     const shouldFocus = body.contains(focused);
@@ -85,32 +93,51 @@ export function bindProviderPanel(api: Api, providerControls: (state: Wire, acti
           report(tr("已生成导出文件。", "Export ready."));
           return;
         }
+        if (input?.action === "plugin_manage" && result.authCount) {
+          receipt.append(el("p", "small break", tr("请在本机 Codex 中完成应用授权 · ", "Finish app authorization in local Codex · ") + result.authCount));
+        }
         owner.changed();
       }
       read = new AbortController();
       const state = await api.request(path, undefined, AbortSignal.any([read.signal, AbortSignal.timeout(40_000)]));
       if (active !== owner) return;
+      controls?.abort();
+      controls = new AbortController();
       const actions: PanelActions = {
         cwd: owner.cwd,
+        disposed: controls.signal,
+        threadTool: input => api.request(sessionPath(owner.id) + "/thread-tools", input,
+          AbortSignal.timeout(input.action === "sample" ? 175_000 : 20_000)),
         changes: path => api.request(sessionPath(owner.id) + "/changes", { path }, AbortSignal.timeout(15_000)),
-        inspect: input => api.request(path + "-actions", input, AbortSignal.timeout(30_000)),
+        worktrees: input => api.request(sessionPath(owner.id) + "/worktrees", input, AbortSignal.timeout(50_000)),
+        openWorkspace: (action, cwd) => openWorkspace(owner.id, action, cwd),
+        inspect: input => api.request(path + "-actions", input, AbortSignal.timeout(input.action === "report" ? 60_000 : 30_000)),
         save: data => void load("settings", data),
         run: (action, fields) => void load("actions", { action, ...fields }),
         draft: owner.draft,
       };
       const sections = providerControls(state, actions);
       const firstLoad = !body.childElementCount;
-      body.replaceChildren(...sections);
-      const search = body.querySelector<HTMLInputElement>('[name="skill-search"]');
-      if (skillQuery && search) {
-        search.value = skillQuery;
-        search.dispatchEvent(new Event("input"));
+      const edits = new Map([...body.querySelectorAll<HTMLElement>("[data-panel][data-editing]")]
+        .map(part => [part.dataset.panel, part]));
+      body.replaceChildren(...sections.map(part => edits.get(part.dataset.panel) ?? part));
+      for (const search of body.querySelectorAll<HTMLInputElement>('input[type="search"][name]')) {
+        const value = searches.get(search.name);
+        if (value) {
+          search.value = value;
+          search.dispatchEvent(new Event("input"));
+        }
       }
       for (const part of body.querySelectorAll<HTMLDetailsElement>("details")) {
         part.open = opened.has(part.dataset.panel) || Boolean(focusPanel && (focusPanel === part.dataset.panel || part.querySelector('[data-panel="' + CSS.escape(focusPanel) + '"]')))
           || (firstLoad && !focusPanel && part === body.querySelector("details"));
       }
       report(confirmed && input?.action === "skill_toggle" ? tr("技能配置已保存，请新建会话使用更改。", "Skill settings saved. Start a new session to apply changes.")
+        : confirmed && input?.action === "plugin_manage" ? tr("插件配置已保存。已加载的会话可能需要重开。", "Plugin settings saved. Loaded sessions may need to be reopened.")
+        : confirmed && input?.action === "mcp_toggle" ? tr("MCP 配置已保存。请核对状态，必要时重新加载 MCP。", "MCP settings saved. Check the status and reload MCP if needed.")
+        : confirmed && input?.action === "experimental_toggle" ? tr("运行时设置已更新。重启 Codex 后恢复原配置。", "Runtime settings updated. Restart Codex to restore configured values.")
+        : confirmed && input?.action === "provider_default" ? tr("新会话的默认提供商已更新。当前会话保持原样。", "Default provider updated for new sessions. This session is unchanged.")
+        : confirmed && input?.action === "import_project" ? tr("项目资源已导入。可重新检查来源查看记录。", "Project resources imported. Check the source again to view history.")
         : confirmed ? tr("操作已确认。", "Confirmed.") : "");
     } catch (error) {
       if (active !== owner) return;
@@ -130,6 +157,8 @@ export function bindProviderPanel(api: Api, providerControls: (state: Wire, acti
 
   function reset() {
     active = undefined;
+    controls?.abort();
+    controls = undefined;
     read?.abort();
     read = undefined;
     refresh.disabled = body.disabled = false;

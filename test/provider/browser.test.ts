@@ -1,4 +1,6 @@
+import { install as installPeer } from "./peer-fixture.ts";
 import { expect, spyOn, test } from "bun:test";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { array, record, type WireObject } from "../../src/protocol.ts";
 import * as assets from "../../src/web-assets.ts";
@@ -6,6 +8,7 @@ import { http } from "../codex-http.ts";
 import { seedOpenedSessions } from "../opened-session-fixture.ts";
 import { loopback } from "./loopback.ts";
 import { setupResources } from "./resources-fixture.ts";
+import { addLocalPlugin, addSettings, localOAuth } from "./management-fixture.ts";
 
 const chrome = process.env.BUN_CHROME_PATH ?? Bun.which("chromium") ?? Bun.which("google-chrome-stable");
 const disabled = !chrome || typeof Bun.WebView !== "function" || process.platform === "win32";
@@ -32,12 +35,14 @@ async function eventually<T>(description: string, read: () => Promise<T | undefi
   throw new Error("Timed out waiting for " + description);
 }
 
-async function fixture(scenario: string | undefined, run: (f: Fixture, app: App) => Promise<void>, resources = false) {
+async function fixture(scenario: string | undefined, run: (f: Fixture, app: App) => Promise<void>, resources = false,
+  prepare?: (f: Fixture) => Promise<void>) {
   const f = await loopback();
   try {
     // Account tests only ever start the local JSONL stand-in, even when a real Codex binary is installed.
     if (scenario) f.command.splice(0, f.command.length, process.execPath, "--no-env-file", join(import.meta.dir, "account-server.ts"), scenario);
     if (resources) await setupResources(f);
+    await prepare?.(f);
     const app = await http(f);
     const asset = assets.webAsset;
     const override = spyOn(assets, "webAsset");
@@ -56,7 +61,7 @@ function launch({ width, height }: Screen) {
   return new Bun.WebView({ backend: { type: "chrome", path: chrome ?? undefined, url: false }, width, height });
 }
 
-async function open(browser: Bun.WebView, app: App, screen: Screen, session?: string) {
+async function open(browser: Bun.WebView, app: App, screen: Screen, session?: string, empty = false) {
   const { width, height, language, theme } = screen;
   const label = (zh: string, en: string) => language === "zh" ? zh : en;
   await seedOpenedSessions(browser, app.url, session ? [session] : []);
@@ -72,8 +77,9 @@ async function open(browser: Bun.WebView, app: App, screen: Screen, session?: st
   browser.addEventListener("Page.javascriptDialogOpening", event => {
     const { data } = event as unknown as MessageEvent<{ type: string; message: string }>;
     confirmations.push(data.message);
-    const known = /退出当前 Codex 账号|Sign out of Codex|清除当前会话的目标|Clear the goal|移除这条排队输入|Remove this queued message|切换至 账号|Switch to Account|添加账号|Add an account|写入 Codex 用户配置|Updates the Codex profile/u.test(data.message);
-    void browser.cdp("Page.handleJavaScriptDialog", { accept: data.type === "confirm" && known && decisions.shift() === true });
+    const known = /退出当前 Codex 账号|Sign out of Codex|清除当前会话的目标|Clear the goal|移除这条排队输入|Remove this queued message|切换至 账号|Switch to Account|添加账号|Add an account|写入 Codex 用户配置|Updates the Codex profile|重新加载所有 MCP|Reload all MCP|开始 MCP 授权|Start MCP authorization|仅更改当前 Codex 进程|Updates this Codex process|确认显示当前线程|Show the memory summary|确认调用当前模型|Call the current model|将诊断包保存|关闭当前会话/u.test(data.message);
+    const importing = /导入当前项目的整类资源|Import this entire project category/u.test(data.message);
+    void browser.cdp("Page.handleJavaScriptDialog", { accept: data.type === "confirm" && (known || importing) && decisions.shift() === true });
   });
   const query = (selector: string) => "document.querySelector(" + quote(selector) + ")";
   const wait = (expression: string) => eventually(expression, async () =>
@@ -127,7 +133,7 @@ async function open(browser: Bun.WebView, app: App, screen: Screen, session?: st
     await visible("#new-dialog[open] #new-plan");
   } else if (session) {
     await click('.session-link[data-session="' + session + '"]');
-    await visible("#messages article");
+    await visible(empty ? "#prompt:not(:disabled)" : "#messages article");
     if (width < 760) await click("#details-button");
     await click("#runtime-open-native");
     await ready();
@@ -246,6 +252,377 @@ async function initialSession(f: Fixture, app: App) {
   await answer("Seed complete");
   return { id, path, send, answer, saved };
 }
+
+native("Chromium ignores malformed title preferences and reports blocked storage", async () => {
+  await fixture(undefined, async (f, app) => {
+    const session = record((await app.api("sessions", { cwd: f.cwd, name: "Private name" })).session);
+    await using browser = launch(compact);
+    await browser.navigate("about:blank");
+    await browser.cdp("Page.enable");
+    await browser.cdp("Page.addScriptToEvaluateOnNewDocument", { source:
+      "if(location.origin===" + quote(app.url.origin) + "){" +
+      "localStorage.setItem('codex-web-status-display',JSON.stringify({label:'Unsafe',tab:['session','unknown'],line:[]}));" +
+      "const save=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){" +
+      "if(k==='codex-web-status-display') throw new DOMException('Blocked');return save.call(this,k,v);};}" });
+    const ui = await open(browser, app, compact, String(session.id), true);
+    await ui.click("#details-dialog [data-close]");
+    expect(await browser.evaluate("document.title")).toBe("Codex Web · 会话工作台");
+    await ui.click("#preferences-button");
+    await ui.click("#display-preferences");
+    await ui.fill("#display-title", "Local title");
+    await ui.click("#display-apply");
+    await ui.contains("#display-error", "浏览器无法保存");
+    expect(await browser.evaluate("document.title")).toBe("Local title");
+    await ui.fits("#display-dialog");
+    expect(f.requests).toHaveLength(0);
+  });
+}, 25_000);
+
+for (const screen of [desktop, compact, phone]) native("Chromium customizes private tab titles and status items at " + screen.width + "px", async () => {
+  await fixture(undefined, async (f, app) => {
+    const { id } = await initialSession(f, app);
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, id);
+    const { click, label, wait, query, contains } = ui;
+    await click("#details-dialog [data-close]");
+    const original = label("Codex Web · 会话工作台", "Codex Web · Session workbench");
+    const heading = () => browser.evaluate<string>("document.title");
+    const saved = () => browser.evaluate<string | null>("localStorage.getItem('codex-web-status-display')");
+    const name = await ui.text("#session-title");
+    const folder = f.cwd.split("/").at(-1)!;
+    expect(await heading()).toBe(original);
+    expect(await saved()).toBeNull();
+    const openPanel = async (command: string) => {
+      await ui.fill("#prompt", command);
+      await click("#send-command");
+      await ui.visible("#display-dialog[open]");
+    };
+    await openPanel("/title");
+    await wait("document.activeElement.id==='display-title'");
+    await ui.fill("#display-title", "My <b>tab</b>");
+    await click("#display-tab-session");
+    await click("#display-tab-folder");
+    await contains("#display-preview", name);
+    await ui.fits("#display-dialog");
+    await click("#display-cancel");
+    expect(await heading()).toBe(original);
+    expect(await saved()).toBeNull();
+    await openPanel("/statusline");
+    await wait("document.activeElement.id==='display-line-context'");
+    await ui.fill("#display-title", "My <b>tab</b>");
+    for (const field of ["tab-session", "tab-folder", "line-context", "line-cache", "line-run", "line-model", "line-session"]) {
+      await click("#display-" + field);
+    }
+    await click("#display-apply");
+    expect(await heading()).toBe("My <b>tab</b> · " + folder + " · " + name);
+    expect(await saved()).not.toContain(name);
+    expect(await saved()).not.toContain(f.cwd);
+    await contains("#extra-status", name);
+    await contains("#extra-status", label("空闲", "Idle"));
+    await wait(query("#context-usage") + ".hidden && " + query("#cache-usage") + ".hidden");
+    await ui.fits("#composer");
+    await browser.navigate(app.url.href);
+    await wait("document.title.startsWith('My <b>tab</b>')");
+    await click("#preferences-button");
+    await click("#display-preferences");
+    await ui.visible("#display-dialog[open]");
+    await click("#display-reset");
+    await click("#display-apply");
+    expect(await heading()).toBe(original);
+    expect(await saved()).toBeNull();
+    expect(await browser.evaluate(query("#extra-status") + ".hidden")).toBe(true);
+    expect(f.requests).toHaveLength(1);
+  });
+}, 35_000);
+
+for (const screen of [desktop, compact]) native("Chromium reads local remote and voice status at " + screen.width + "px", async () => {
+  await fixture(undefined, async (f, app) => {
+    const session = record((await app.api("sessions", { cwd: f.cwd, name: "Status fixture" })).session);
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, String(session.id), true);
+    const { label, click, contains, expand, fits } = ui;
+    const remote = ui.section("remote"), voice = ui.section("voice");
+    await expand("remote");
+    const disabled = label("当前进程 · 已关闭", "Current process · Disabled");
+    await contains(remote, disabled);
+    await click(remote + " button", label("刷新状态", "Refresh status"));
+    await contains(remote, disabled);
+    await expand("voice");
+    await contains(voice, label("协议默认音色 · cove", "Protocol default · cove"));
+    await contains(voice, label("暂无记录", "No records"));
+    await ui.chooseLast(voice + " select", "V3");
+    await contains(voice, "viola");
+    await contains(voice, label("未报告", "Not reported"));
+    await fits();
+    expect(ui.confirmations).toEqual([]);
+    expect(f.requests).toHaveLength(0);
+  });
+}, 35_000);
+
+for (const screen of [desktop, compact]) native("Chromium confirms memory and cancels side questions at " + screen.width + "px", async () => {
+  await fixture(undefined, async (f, app) => {
+    const session = record((await app.api("sessions", { cwd: f.cwd, name: "Memory fixture" })).session);
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, String(session.id), true);
+    const { label, click, contains, expand, wait, query, fits } = ui;
+    const memory = ui.section("memories");
+    await expand("memories");
+    await contains(memory, label("已整合会话数 0", "Consolidated threads 0"));
+    expect(await ui.text(memory)).not.toContain("SYNTHETIC_MEMORY");
+    ui.decisions.push(false, true);
+    const reveal = () => click(memory + " button", label("查看记忆摘要…", "Show memory summary…"));
+    await reveal();
+    await eventually("decline memory", async () => ui.confirmations.length === 1 ? true : undefined);
+    expect(await ui.text(memory)).not.toContain("SYNTHETIC_MEMORY");
+    await reveal();
+    await contains(memory + " pre", "<em>SYNTHETIC_MEMORY</em>");
+    expect(await browser.evaluate("!" + query(memory + " em"))).toBe(true);
+    await fits();
+    await click(memory + " button", label("隐藏摘要", "Hide summary"));
+    await wait("!" + query(memory + " pre"));
+  }, false, async f => {
+    const config = join(f.profile, "config.toml");
+    await Bun.write(config, await Bun.file(config).text() + '\n[features]\nmemories=true\n[memories]\nversion="v1"\ngenerate_memories=false\nuse_memories=true\n');
+    await Bun.write(join(f.profile, "memories", "memory_summary.md"), "<em>SYNTHETIC_MEMORY</em>", { createPath: true });
+  });
+  // Memory consolidation can independently enqueue background model requests.
+  // Use a fresh default profile to count exactly the explicitly accepted calls.
+  await fixture(undefined, async (f, app) => {
+    const { id, path } = await initialSession(f, app);
+    const original = (await app.api(path)).messages;
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, id);
+    const { label, click, contains, expand, wait, query, fits } = ui;
+    const sample = ui.section("sample");
+    ui.decisions.push(false, true, true);
+    await expand("sample");
+    await ui.fill(sample + " textarea", "a side question");
+    const ask = () => click(sample + " button", label("确认提问…", "Ask…"));
+    await ask();
+    await eventually("decline sample", async () => ui.confirmations.length === 1 ? true : undefined);
+    expect(f.requests).toHaveLength(1);
+    f.replies.push("<strong>Side answer</strong>");
+    await ask();
+    await contains(sample + " pre", "<strong>Side answer</strong>");
+    await contains(sample, label("输出 12", "Output 12"));
+    await fits();
+    const paused = Promise.withResolvers<string>();
+    f.replies.push(paused.promise);
+    const sent = f.next("request");
+    try {
+      await ask();
+      await sent;
+      await click(sample + " button", label("取消临时提问", "Cancel question"));
+      await contains(sample, label("已取消临时提问", "Side question cancelled"));
+    } finally { paused.resolve("discarded"); }
+    await click(sample + " button", label("清空", "Clear"));
+    await wait(query(sample + " textarea") + ".value===''");
+    expect((await app.api(path)).messages).toEqual(original);
+    expect(f.requests).toHaveLength(3);
+    await fits();
+  });
+}, 35_000);
+
+for (const screen of [desktop, compact]) native("Chromium explains deletion and opens the reversible history controls at " + screen.width + "px", async () => {
+  await fixture(undefined, async (f, app) => {
+    const { id, path } = await initialSession(f, app);
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, id);
+    const { click, fill, label, contains, visible, fits } = ui;
+    await click("#details-dialog [data-close]");
+    await fill("#prompt", "/delete");
+    await click("#send-command");
+    await contains("#compose-error", "/archive");
+    await contains("#compose-error", label("子会话", "spawned threads"));
+    expect(await browser.evaluate(ui.query("#prompt") + ".value")).toBe("/delete");
+    await fill("#prompt", "/help");
+    await click("#send-command");
+    await fill("#command-search", "/delete");
+    await contains("#command-list", label("仅限本机终端", "Native terminal only"));
+    expect(await browser.evaluate("document.querySelector('#command-list button[data-invocation]') === null")).toBe(true);
+    await fits("#command-dialog");
+    await click("#command-list button", label("打开会话总览", "Open Session overview"));
+    await visible("#session-overview-dialog[open]");
+    await visible("#session-overview-tree .session-overview-folder");
+    await contains("#session-overview-delete", label("归档", "Archive"));
+    await click("#session-overview-archived");
+    await contains("#session-overview-delete", label("恢复", "Restore"));
+    await fits("#session-overview-dialog");
+    expect(record((await app.api(path)).session).archived).toBe(false);
+    expect(f.requests).toHaveLength(1);
+  });
+}, 25_000);
+
+for (const screen of [desktop, compact]) native("Chromium previews, declines and confirms a project migration at " + screen.width + "px", async () => {
+  await fixture(undefined, async (f, app) => {
+    const product = screen.language === "zh" ? "Claude Code" : "Cursor";
+    const source = product === "Cursor" ? ".cursor" : ".claude";
+    const name = "example-local-document-skill";
+    await mkdir(join(f.cwd, ".git"));
+    const target = join(f.cwd, ".agents", "skills", name, "SKILL.md");
+    await Bun.write(join(f.cwd, source, "skills", name, "SKILL.md"),
+      "---\nname: " + name + "\ndescription: Example\n---\nPRIVATE_FIXTURE");
+    const { id } = await initialSession(f, app);
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, id);
+    const { section, label, click, contains, expand, fits } = ui;
+    await expand("resources");
+    await expand("import");
+    const view = section("import");
+    const check = label("检查 ", "Check ") + product;
+    const apply = label("导入整类", "Import category");
+    await click(view + " button", check);
+    await contains(view, ".agents/skills/" + name + "/SKILL.md").catch(async cause => {
+      throw new Error("Project import preview: " + (await ui.text(view)).slice(0, 750), { cause });
+    });
+    expect(await ui.text(view)).not.toContain("PRIVATE_FIXTURE");
+    await fits();
+    ui.decisions.push(false, true);
+    await click(view + " button", apply);
+    await eventually("decline import", async () => ui.confirmations.length === 1 ? true : undefined);
+    expect(ui.confirmations[0]).toContain(f.cwd);
+    expect(await Bun.file(target).exists()).toBe(false);
+    await click(view + " button", apply);
+    await contains("#provider-panel > [role=status]", label("项目资源已导入", "Project resources imported"));
+    expect(await Bun.file(target).text()).toContain("PRIVATE_FIXTURE");
+    await click(view + " button", check);
+    await contains(view, label("本项目导入记录 · 1", "Project import history · 1"));
+    await contains(view, label("已有同名目标", "A target already exists"));
+    await click(view + " .fold-body details > summary");
+    await contains(view, label("成功 1", "Succeeded 1"));
+    expect(f.requests).toHaveLength(1);
+    await fits();
+  });
+}, 25_000);
+
+for (const screen of [desktop, compact]) native("Chromium inspects native diagnostics, filters runtime flags and confirms the default provider at " + screen.width + "px", async () => {
+  await fixture(undefined, async (f, app) => {
+    await addSettings(f);
+    const { id } = await initialSession(f, app);
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, id);
+    const { section, label, click, contains, expand, fits } = ui;
+    await expand("resources");
+    await expand("warnings");
+    await contains(section("warnings"), label("原生服务诊断", "App Server diagnostics"));
+    await contains(section("warnings"), "unrecognized configuration setting");
+    await expand("hooks");
+    await contains(section("hooks"), "preToolUse");
+    await contains(section("hooks"), label("未信任", "Untrusted"));
+    await fits();
+    const flags = section("experimental");
+    await expand("experimental");
+    await ui.fill(flags + " input", "mentions_v2");
+    await contains(flags, label("匹配功能 · 1/", "Matching features · 1/"));
+    ui.decisions.push(false, true, true, false, true, true);
+    const disable = label("运行时停用", "Disable at runtime");
+    await click(flags + " button", disable);
+    await eventually("decline runtime change", async () => ui.confirmations.length === 1 ? true : undefined);
+    await click(flags + " button", disable);
+    const enable = label("运行时启用", "Enable at runtime");
+    await contains(flags, enable);
+    expect(await browser.evaluate(ui.query(flags + " input") + ".value")).toBe("mentions_v2");
+    await click(flags + " button", enable);
+    await contains(flags, disable);
+    await fits();
+    const providers = section("providers"), toggle = label("设为新会话默认项", "Set default for new sessions");
+    await expand("providers");
+    await contains(providers, label("图像生成", "Image generation"));
+    await click(providers + " button", toggle);
+    await eventually("decline provider change", async () => ui.confirmations.length === 4 ? true : undefined);
+    expect(ui.confirmations[3]).toContain("Second fixture · http://127.0.0.1:");
+    await click(providers + " button", toggle);
+    const preferred = (name: string) => ui.wait("Array.from(" + ui.query(providers) +
+      ".querySelectorAll('section')).some(card=>card.innerText.includes(" + quote(name) +
+      ")&&card.innerText.includes(" + quote(label("默认提供商", "Default provider")) + "))");
+    await preferred("Second fixture");
+    await click(providers + " button", toggle);
+    await preferred("Local fixture");
+    expect(ui.confirmations).toHaveLength(6);
+    expect(await ui.text(section("resources"))).not.toMatch(/PRIVATE_FIXTURE|config\.toml|127\.0\.0\.1|unused_setting/u);
+    expect(f.requests).toHaveLength(1);
+    await fits();
+  });
+}, 35_000);
+
+for (const screen of [desktop, compact]) native("Chromium manages local marketplace packages and MCP registration at " + screen.width + "px", async () => {
+  await fixture(undefined, async (f, app) => {
+    await addLocalPlugin(f);
+    const { id } = await initialSession(f, app);
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, id);
+    const { section, label, click, contains, expand, fits, ready } = ui;
+    await expand("resources");
+    await expand("marketplace");
+    const market = section("marketplace");
+    const search = market + ' input[type="search"]';
+    await ui.fill(search, "Demo");
+    await contains(market, label("匹配插件 · 1/2", "Matching plugins · 1/2"));
+    const details = async () => {
+      await ready();
+      await click(market + " button", label("查看详情", "Details"));
+      await contains(market, "demo:example");
+      expect(await browser.evaluate(ui.query(search) + ".value")).toBe("Demo");
+      expect(await ui.text(market)).not.toContain("PRIVATE_FIXTURE");
+      await fits();
+    };
+    await details();
+    ui.decisions.push(false, true, true, true, true, true, true);
+    const install = label("安装插件", "Install plugin");
+    await click(market + " button", install);
+    await eventually("decline installation", async () => ui.confirmations.length === 1 ? true : undefined);
+    expect(ui.confirmations[0]).toContain(label("第三方程序", "third-party programs"));
+    const disable = label("在配置中停用", "Disable in profile");
+    const enable = label("在配置中启用", "Enable in profile");
+    for (const [action, status] of [[install, label("已启用", "Enabled")], [disable, label("已停用", "Disabled")],
+      [enable, label("已启用", "Enabled")], [label("卸载插件", "Uninstall plugin"), label("未安装", "Not installed")]]) {
+      await click(market + " button", action);
+      await contains(market, status);
+      await details();
+    }
+    await contains(market, install);
+    await expand("mcp");
+    const mcp = section("mcp");
+    await contains(mcp, "local_mock");
+    await click(mcp + " button", disable);
+    await contains(mcp, enable);
+    await click(mcp + " button", enable);
+    await contains(mcp, disable);
+    expect(ui.confirmations).toHaveLength(7);
+    expect(f.requests).toHaveLength(1);
+    await fits();
+  }, true);
+}, 35_000);
+
+native("Chromium receives a single local MCP authorization link and clears it after the native OAuth callback", async () => {
+  await fixture(undefined, async (f, app) => {
+    using server = await localOAuth(f);
+    const { id } = await initialSession(f, app);
+    await using browser = launch(phone);
+    const ui = await open(browser, app, phone, id);
+    const mcp = ui.section("mcp");
+    await ui.expand("resources");
+    await ui.expand("mcp");
+    await ui.contains(mcp, server.origin);
+    ui.decisions.push(false, true);
+    await ui.click(mcp + " button", "登录 MCP");
+    await eventually("decline login", async () => ui.confirmations.length === 1 ? true : undefined);
+    expect(server.registrations).toBe(0);
+    await ui.click(mcp + " button", "登录 MCP");
+    await ui.visible(mcp + " a");
+    expect(await browser.evaluate(ui.query(mcp + " a") + ".rel")).toBe("noopener noreferrer");
+    const link = await browser.evaluate<string>(ui.query(mcp + " a") + ".href");
+    await ui.fits();
+    await server.complete(link);
+    await ui.contains(mcp, "已授权");
+    await ui.wait("!" + ui.query(mcp + " a"));
+    expect(server.authorized).toBe(true);
+    expect(await browser.evaluate("JSON.stringify([localStorage,sessionStorage,document.body.textContent])")).not.toMatch(/PRIVATE_FIXTURE|code_challenge|loginId/u);
+    await ui.click(mcp + " button", "刷新");
+    await ui.contains(mcp, "OAuth");
+    await ui.fits();
+  });
+}, 30_000);
 
 for (const screen of [desktop, compact]) native("Chromium filters, confirms and reverses native skill settings at " + screen.width + "px", async () => {
   await fixture(undefined, async (f, app) => {
@@ -422,9 +799,10 @@ for (const screen of [desktop, compact, phone]) native("Codex permissions, goal,
       await ui.contains(section("diff"), "+native-ok");
       await expand("resources");
       for (const key of ["skills", "plugins", "hooks"]) await expand(key);
+      ui.decisions.push(true);
       await click(section("resources") + " button", label("重新加载 MCP", "Reload MCP"));
       await ui.contains("#provider-panel > [role=status]", label("操作已确认。", "Confirmed."));
-      expect(ui.confirmations).toHaveLength(2);
+      expect(ui.confirmations).toHaveLength(3);
       await fits();
     } catch (error) {
       const context = await browser.evaluate("({failures:window.failures,text:document.body.innerText.slice(-860)})").catch(() => null);
@@ -652,5 +1030,138 @@ test.skipIf(disabled || !Bun.which("codex") || !Bun.which("git"))("Narrow Codex 
       await ui.wait(ui.query("#prompt") + ".value==='keep draft\\n\\nqueued prompt'");
       expect(f.requests).toHaveLength(2);
     } finally { gate.resolve("done"); }
+  });
+}, 35_000);
+
+for (const width of [320, 1440]) native("Chromium peer plugins preview, draft and isolated session at " + width + "px", async () => {
+  const f = await loopback();
+  const app = await http(f).catch(async error => { await f.close(); throw error; });
+  const asset = assets.webAsset;
+  const override = spyOn(assets, "webAsset");
+  try {
+    const script = join(f.root, "app.js");
+    await Bun.write(script, (await (bundle ??= build())).outputs[0]!);
+    override.mockImplementation(path => path === "/app.js" ? Bun.file(script) : asset(path));
+    await installPeer(f.root);
+    const id = String(record((await app.api("sessions", { cwd: f.cwd, name: "Starting tab" })).session).id);
+    const height = width < 760 ? 720 : 900;
+    await using browser = new Bun.WebView({ backend: { type: "chrome", path: chrome!, url: false }, width, height });
+    await seedOpenedSessions(browser, app.url, [id]);
+    await browser.cdp("Emulation.setDeviceMetricsOverride", { width, height, mobile: width < 760, deviceScaleFactor: 1 });
+    await browser.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    await browser.cdp("Page.enable");
+    await browser.cdp("Page.addScriptToEvaluateOnNewDocument", { source:
+      "window.failures=[]; window.addEventListener('error', e=>failures.push(e.message));" +
+      "window.addEventListener('unhandledrejection', e=>failures.push(e.reason?.message));" +
+      "localStorage.setItem('codex-web-theme'," + quote(width < 760 ? "dark" : "light") + ");" +
+      "localStorage.setItem('codex-web-language'," + quote(width < 760 ? "zh-CN" : "en") + ");" });
+    await browser.navigate(app.url.href);
+    const q = (sel: string) => "document.querySelector(" + quote(sel) + ")";
+    const wait = (expr: string) => eventually(expr, async () => await browser.evaluate<boolean>("Boolean(" + expr + ")") ? true : undefined);
+    async function click(selector: string) {
+      const coords = await eventually(selector, async () => await browser.evaluate<{ x: number; y: number } | null>("(() => {" +
+        "const node=" + q(selector) + "; if (!node || node.matches(':disabled')) return null;" +
+        "node.scrollIntoView({block:'center',behavior:'instant'});const r=node.getBoundingClientRect();" +
+        "const x=r.x+r.width/2,y=r.y+r.height/2;return node.contains(document.elementFromPoint(x,y)) ? {x,y} : null;})()") ?? undefined);
+      await browser.click(coords.x, coords.y);
+    }
+    const modal = "#plugin-bridge-dialog";
+    async function fits() {
+      expect(await browser.evaluate("(() => { const node=" + q(modal) + ";return node.scrollWidth-node.clientWidth;})()")).toBe(0);
+      expect(await browser.evaluate("window.failures")).toEqual([]);
+    }
+    if (width < 760) await click("#open-navigation");
+    await click('.session-link[data-session="' + id + '"]');
+    await click("#prompt");
+    await browser.type("/pi-plugins");
+    await click("#send-command");
+    await wait(q(modal + " .bridge-row") + "?.getClientRects().length");
+    await fits();
+    await click(modal + ' .bridge-row:has(input[aria-label="inspect"]) button');
+    await click(modal + ' .field input');
+    await browser.type('"test case" done');
+    await wait(q(modal + " pre") + "?.innerText.includes('test case and done')");
+    await fits();
+    await click(modal + " .stack:not([hidden]) > .button--primary");
+    await wait(q("#prompt") + ".value.includes('PEER_TEMPLATE_TEXT: test case and done')");
+    expect(f.requests).toHaveLength(0);
+    if (width < 760) await click("#details-button");
+    await click("#runtime-open-capabilities");
+    await wait(q("#capabilities-status") + ".classList.contains('sr-only') && " + q("#capabilities-content") + ".children.length > 1");
+    await click("#peer-plugins");
+    await wait(q(modal) + ".open");
+    await click(modal + ' input[aria-label="visitor"]');
+    await click(modal + " footer .button--primary");
+    await wait(q(modal) + ".innerText.includes('$pi-visitor')");
+    await fits();
+    await click(modal + " .stack:not([hidden]) > .button--primary");
+    await wait("!" + q(modal) + ".open && " + q("#session-title") + ".innerText !== 'Starting tab'");
+    await click("#prompt");
+    await browser.type("$pi-visitor");
+    await click("#send-command");
+    await eventually("peer skill on wire", async () => JSON.stringify(f.requests).includes("PEER_SKILL_TEXT") ? true : undefined);
+    expect(await browser.evaluate("window.failures")).toEqual([]);
+  } finally { override.mockRestore(); await app.stop(); await f.close(); }
+}, 35_000);
+
+native("Chromium local diagnostics and closing an idle Codex tab at 320px", async () => {
+  await fixture(undefined, async (f, app) => {
+    const id = String(record((await app.api("sessions", { cwd: f.cwd, name: "Archive test" })).session).id);
+    await using browser = launch(compact);
+    const ui = await open(browser, app, compact, id, true);
+    await ui.click("#details-dialog [data-close]");
+    await ui.fill("#prompt", "/feedback");
+    await ui.click("#send-command");
+    const { confirmations } = ui;
+    ui.decisions.push(false, true, false, true);
+    const report = '#provider-panel details[data-panel="report"][open]';
+    await ui.visible(report + " textarea");
+    await ui.fits();
+    await browser.cdp("Page.setDownloadBehavior", { behavior: "allow", downloadPath: f.root });
+    const archive = () => Bun.file(join(f.root, "codex-feedback.zip"));
+    await ui.click(report + " button");
+    await eventually("decline archive", async () => confirmations.length === 1 ? true : undefined);
+    expect(await archive().exists()).toBe(false);
+    expect(await browser.evaluate("document.querySelector('[data-panel=report] input').checked")).toBe(false);
+    await ui.click(report + " button");
+    await eventually("download completed", async () => archive().size >= 22 ? true : undefined);
+    expect(Buffer.from(await archive().arrayBuffer()).readUInt32LE()).toBe(0x04034b50);
+    await ui.fits();
+    await ui.click("#details-dialog [data-close]");
+    await ui.fill("#prompt", "/quit");
+    await ui.click("#send-command");
+    await eventually("cancel closure", async () => confirmations.length === 3 ? true : undefined);
+    expect(await browser.evaluate("document.querySelector('#prompt').value")).toBe("/quit");
+    await ui.click("#send-command");
+    await ui.wait("!document.querySelector('.session-link[data-session=\"" + id + "\"]')");
+    expect(confirmations).toHaveLength(4);
+    expect(f.requests).toHaveLength(0);
+  });
+}, 35_000);
+
+native("Chromium raw Markdown can be edited locally, downloaded and cleared without changing history", async () => {
+  await fixture(undefined, async (f, app) => {
+    const { id, path } = await initialSession(f, app);
+    await using browser = launch(compact);
+    const ui = await open(browser, app, compact, id);
+    await browser.cdp("Page.setDownloadBehavior", { behavior: "allow", downloadPath: f.root });
+    await ui.click("#details-dialog [data-close]");
+    await ui.fill("#prompt", "/raw");
+    await ui.click("#send-command");
+    const root = ui.section("raw");
+    await ui.click(root + " button", "准备 Markdown 正文");
+    const selector = root + " textarea";
+    await ui.visible(selector);
+    expect(await browser.evaluate(ui.query(selector) + ".value")).toContain("Seed complete");
+    await ui.fill(selector, "Reviewed excerpt");
+    await ui.fits();
+    await ui.click(root + " button", "下载");
+    const file = join(f.root, "codex-session.md");
+    await eventually("edited Markdown", async () => Bun.file(file).size ? true : undefined);
+    expect(await Bun.file(file).text()).toBe("Reviewed excerpt");
+    await ui.click(root + " button", "清空预览");
+    expect(await browser.evaluate(ui.query(selector) + ".value")).toBe("");
+    expect(JSON.stringify((await app.api(path)).messages)).toContain("Seed complete");
+    expect(f.requests).toHaveLength(1);
   });
 }, 35_000);

@@ -6,6 +6,9 @@ import { array, pick, record, WebError, type WireObject } from "../protocol.ts";
 import { invalidReply, type Rpc } from "./rpc.ts";
 import { str } from "./projection.ts";
 import { bounded, catalogText } from "./resources.ts";
+import { McpLogin } from "./mcp-access.ts";
+import { Diagnostics } from "./diagnostics.ts";
+import { ImportNotifications } from "./project-import.ts";
 import type { Account } from "./account.ts";
 import type { ProviderOptions, ProviderSettings } from "./controls.ts";
 
@@ -39,9 +42,14 @@ export class Catalog {
   readonly #models = new Map<string, Cache<Model[]>>();
   readonly #skills = new Map<string, Cache<Skill[]>>();
   readonly #skillKey = randomBytes(32);
+  readonly mcpLogin = new McpLogin();
+  readonly diagnostics: Diagnostics;
+  readonly imports = new ImportNotifications();
   skillProfile?: { directory: string; home?: string };
 
-  constructor(readonly rpc: Rpc, readonly identity: Account) {}
+  constructor(readonly rpc: Rpc, readonly identity: Account) {
+    this.diagnostics = new Diagnostics(rpc);
+  }
 
   // Older builds do not have the opt-in update_plan setting. An unknown
   // build, unreadable configuration, or explicit profile always wins.
@@ -78,7 +86,7 @@ export class Catalog {
     return rows;
   }
 
-  async configuration(kind: "providers" | "experimental" | "profiles" | "layers", threadId: string, cwd: string, selected: string) {
+  async configuration(kind: "profiles" | "layers", cwd: string) {
     if (kind === "layers") {
       const { layers } = await this.rpc.request("config/read", { cwd, includeLayers: true, excludeOrigins: true }, 5000);
       if (!Array.isArray(layers)) throw invalidReply();
@@ -94,31 +102,13 @@ export class Catalog {
           description: headings.filter(key => Object.hasOwn(config, key)).join(" · ") };
       }));
     }
-    if (kind === "providers") {
-      const response = await this.rpc.request("modelProvider/list", {}, 5000);
-      if (!Array.isArray(response.data)) throw invalidReply();
-      return bounded(response.data.map(record).flatMap(row => {
-        const name = catalogText(row.name) || catalogText(row.id);
-        const type = str(record(row.settings).type);
-        if (!name || !str(row.id)) return [];
-        return [{ name, active: row.id === selected, preferred: row.id === response.defaultProviderId,
-          type: ["openai", "customGateway", "bedrock", "gcp"].includes(type) ? type : undefined }];
-      }));
-    }
-    if (kind === "profiles") {
-      const rows = await this.#pages("permissionProfile/list", { cwd });
-      return bounded(rows.filter(row => catalogText(row.id) && typeof row.allowed === "boolean").map(row => ({
-        name: catalogText(row.id), allowed: row.allowed === true, description: catalogText(row.description, 420) || undefined,
-      })));
-    }
-    const rows = await this.#pages("experimentalFeature/list", { threadId });
-    return bounded(rows.filter(row => ["beta", "underDevelopment"].includes(str(row.stage)) &&
-      catalogText(row.name) && typeof row.enabled === "boolean").map(row => ({
-      name: catalogText(row.displayName) || catalogText(row.name), key: catalogText(row.name),
-      description: catalogText(row.description, 420) || undefined, beta: row.stage === "beta", enabled: row.enabled === true,
-      defaultEnabled: typeof row.defaultEnabled === "boolean" ? row.defaultEnabled : undefined,
-    })).sort((a, b) => Number(b.beta) - Number(a.beta) || Number(b.enabled) - Number(a.enabled)), false, 256);
+    const rows = await this.#pages("permissionProfile/list", { cwd });
+    return bounded(rows.filter(row => catalogText(row.id) && typeof row.allowed === "boolean").map(row => ({
+      name: catalogText(row.id), allowed: row.allowed === true, description: catalogText(row.description, 420) || undefined,
+    })));
   }
+
+  features(threadId: string) { return this.#pages("experimentalFeature/list", { threadId }); }
 
   models(provider: string) {
     const cached = this.#models.get(provider);
@@ -172,8 +162,8 @@ export class Catalog {
     if (allowed) return createHmac("sha256", this.#skillKey).update(JSON.stringify([route, cwd, skill])).digest("hex");
   }
 
-  async skillOptions(cwd: string, disabled?: string[], route?: string, offset = 0) {
-    const rows = await this.#allSkills(cwd);
+  async skillOptions(cwd: string, disabled?: string[], route?: string, offset = 0, extra: Skill[] = []) {
+    const rows = [...extra, ...await this.#allSkills(cwd)];
     const limit = 256;
     const names = new Map<string, number>();
     for (const row of rows) names.set(row.name, (names.get(row.name) ?? 0) + 1);

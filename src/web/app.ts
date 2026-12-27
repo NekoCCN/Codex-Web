@@ -1,5 +1,5 @@
 import { createProfile } from "./profile.ts";
-import { bindProviderPanel } from "./provider-panel.ts";
+import { bindProviderPanel, type WorkspaceAction } from "./provider-panel.ts";
 import { providerControls } from "./provider-controls.ts";
 import { Api, RequestError, newClientMessageId, parseSession, parseSessions, sessionPath } from "./api.ts";
 import type { Action, BranchSource, Image, Mode, Session } from "./api.ts";
@@ -28,6 +28,7 @@ import { workspaceBrowser, workspacePaths, workspaceRemovalError } from "./works
 import { COMPOSER_FILE_BYTES, COMPOSER_FILE_LIMIT } from "../composer-attachments.ts";
 import { fileFormat, formatSize } from "./tool-attachment.ts";
 import { opensReadOnlyView, parseBuiltinInput, terminalCommandReason } from "./builtin-commands.ts";
+import { openPluginBridge } from "./plugin-bridge.ts";
 import { panelCommands, terminalOnlyCommands } from "../command-ownership.ts";
 import type { BuiltinCommand } from "./builtin-commands.ts";
 import { commandCatalog, commandToken, inlineCommandCompletion, installedExtension } from "./command-completion.ts";
@@ -48,8 +49,10 @@ import { applyStaticLocale, saveUiLocale, tr, uiLocale } from "./locale.ts";
 import { createWorkbenchState } from "./workbench-state.ts";
 import { noticeLifecycle } from "./notice-lifecycle.ts";
 import { motionTime, startMotionSpeed } from "./motion.ts";
+import { createStatusDisplay } from "./status-display.ts";
 
 applyStaticLocale();
+const statusDisplay = createStatusDisplay();
 
 const box = (id: string) => byId(id, HTMLElement);
 const btn = (id: string) => byId(id, HTMLButtonElement);
@@ -107,12 +110,13 @@ const chooser = dialog("new-dialog");
 const manager = dialog("manage-dialog");
 let nativeProvider = false;
 const inspector = dialog("details-dialog");
-const providerPanel = bindProviderPanel(api, providerControls);
+const providerPanel = bindProviderPanel(api, providerControls, openWorkspace);
 const profile = createProfile(api);
 let providerTarget: string | undefined;
 const commandDialog = dialog("command-dialog");
 const returnedDialog = dialog("returned-dialog");
 const promptLibrary = dialog("prompt-library-dialog");
+const pluginDialog = dialog("plugin-bridge-dialog");
 const extensionPanel = createExtensionPanel(commandDialog);
 const sessionMode = mountSessionMode();
 const branchModal = dialog("branch-dialog");
@@ -785,6 +789,7 @@ function leaveCurrentView(): void {
   extensionPanel.reset();
   if (returnedDialog.open) returnedDialog.close();
   if (promptLibrary.open) promptLibrary.close();
+  if (pluginDialog.open) pluginDialog.close();
   if (commandDialog.open) commandDialog.close();
   if (branchModal.open && branchModal.dataset.sourceKind === "web") branchModal.close();
   const path = dialog("session-path-dialog");
@@ -811,7 +816,7 @@ function filterDirectory(cwd: string): void {
   renderSessions();
 }
 
-function selectBrowsedWorkspace(cwd: string, roots: readonly string[], fromSidebar: boolean): void {
+function selectBrowsedWorkspace(cwd: string, roots: readonly string[], fromSidebar: boolean, showHistory = true): void {
   workspaceRevision++;
   workspaces = roots;
   nextCreationDirectory = hasDirectory(cwd) ? cwd : "";
@@ -822,9 +827,55 @@ function selectBrowsedWorkspace(cwd: string, roots: readonly string[], fromSideb
   live.scopeChanged();
   history.scopeChanged();
   if (fromSidebar) historyOpener = "workspace-browser-button";
-  openCliHistory(cwd);
+  if (showHistory) openCliHistory(cwd);
   void fetchSessions();
   updateConnection();
+}
+
+async function openWorkspace(id: string, action: WorkspaceAction, cwd: string): Promise<void> {
+  const view = current;
+  const unavailable = () => new Error(tr("会话或目录已变化，请刷新。", "Session or directory changed. Refresh and try again."));
+  if (!view || view.session.id !== id || connection !== "online" || sessionTransitionPending(id)) throw unavailable();
+  if (action === "authorize") {
+    const pending = await api.request("/api/workspaces/prepare", { path: cwd, purpose: "workspace" }, view.reads.signal);
+    if (view !== current || pending.path !== cwd) throw unavailable();
+    const ticket = str(pending.confirmation);
+    if (pending.status !== "authorized" && (pending.status !== "confirmation_required" || !ticket)) throw unavailable();
+    const allow = pending.status === "authorized" || window.confirm(tr(
+      "允许工作台在此目录中打开会话？此目录将加入授权列表。\n", "Allow sessions in this folder and add it to authorized directories?\n") + cwd);
+    const result = pending.status === "authorized" ? pending : await api.request("/api/workspaces/confirm", { confirmation: ticket, allow });
+    if (!allow) return;
+    const roots = workspacePaths(result.workspaces);
+    if (result.path !== cwd || !roots.includes(cwd)) throw unavailable();
+    if (view === current) selectBrowsedWorkspace(cwd, roots, false, false);
+    return;
+  }
+  if (!hasDirectory(cwd)) throw unavailable();
+  if (action === "continue") {
+    if (!window.confirm(tr("在下列目录创建当前对话的副本？原会话保留，未发送的草稿不会复制。\n",
+      "Continue in a copy of this conversation? The original stays in place. Unsent drafts are excluded.\n") + cwd)) return;
+    writes.add(id);
+    renderView();
+    try {
+      const result = await api.request(sessionPath(id) + "/worktrees", { action, cwd, confirmed: true }, AbortSignal.timeout(100_000));
+      const session = parseSession(result.session);
+      if (!session || session.id === id || session.cwd !== cwd || !hasDirectory(cwd)) throw unavailable();
+      if (view === current) {
+        if (compactInspector.matches) closeDetails(false);
+        enterBranch(session, "", { kind: "web", id, name: view.session.name });
+      } else remember(session);
+    } finally {
+      writes.delete(id);
+      if (current === view) renderView();
+    }
+    return;
+  }
+  if (compactInspector.matches) closeDetails(false);
+  if (action === "history") openCliHistory(cwd);
+  else {
+    nextCreationDirectory = cwd;
+    openChooser();
+  }
 }
 
 function cancelBootstrap(): void {
@@ -951,6 +1002,7 @@ async function bootstrap(reconcile = false): Promise<void> {
     nativeExtraManagement = data.extraManagement === true;
     nativeProvider = data.provider === "codex";
     btn("account-button").hidden = !nativeProvider;
+    btn("peer-plugins").hidden = !nativeProvider;
     nativeContextComposition = data.nativeContextComposition === true;
     unprotected = data.unprotected === true;
     handoffSupport = object(data.handoff);
@@ -1399,6 +1451,7 @@ function renderView(): void {
   syncAcpEntries(current);
   extensionPanel.sync();
   const following = follow.active;
+  if (following || current?.status !== "ready") statusDisplay.update();
   box("cli-follow-view").hidden = !following;
   box("transcript").hidden = following;
   btn("cli-follow-stop").hidden = !following;
@@ -1539,11 +1592,15 @@ function renderView(): void {
   renderModelOptions(view, !canSend || view.running || busy || posting, online && active && !pending);
   const usage = projectContextUsage(view.state.contextUsage);
   const contextLabel = tr("上下文", "Context");
-  notice(box("context-usage"), usage.status !== "ok" ? "" : usage.percent !== undefined ? `${contextLabel} ${countFormat.format(usage.percent)}%`
-    : usage.tokens !== undefined && usage.window ? `${contextLabel} ${countFormat.format(usage.tokens)} / ${countFormat.format(usage.window)}` : "");
+  const context = usage.status !== "ok" ? "" : usage.percent !== undefined ? `${contextLabel} ${countFormat.format(usage.percent)}%`
+    : usage.tokens !== undefined && usage.window ? `${contextLabel} ${countFormat.format(usage.tokens)} / ${countFormat.format(usage.window)}` : "";
   const cache = projectCacheRates(view.state.usageTotals);
   const latestCache = cache.status === "ok" && cache.latest !== undefined ? rateFormat.format(cache.latest * 100) : "";
-  notice(box("cache-usage"), online && latestCache ? tr(`最新缓存 ${latestCache}%`, `Latest cache ${latestCache}%`) : "");
+  const model = object(view.state.model);
+  statusDisplay.update({ context, cache: online && latestCache ? tr(`最新缓存 ${latestCache}%`, `Latest cache ${latestCache}%`) : "",
+    session: view.session.name, cwd: view.session.cwd, model: str(model.name) || str(model.id), effort: str(view.state.thinkingLevel),
+    run: !online ? tr("离线", "Offline") : view.requests.size ? tr("等待回应", "Waiting for input")
+      : view.compacting ? tr("压缩中", "Compacting") : view.running ? tr("运行中", "Running") : tr("空闲", "Idle") });
   const hint = closing ? railTransition?.status === "pending" && railTransition.remove
     ? tr("正在移除…", "Removing…") : tr("正在暂停…", "Pausing…")
     : pending ? tr("正在转到 CLI…", "Switching to CLI…")
@@ -2483,6 +2540,18 @@ async function runBuiltin(view: View, command: BuiltinCommand, fail: (text: stri
       if (chooser.open && workspaces.includes(view.session.cwd)) sel("new-cwd").value = view.session.cwd;
       return chooser.open;
     }
+    if (panel === "closeTab") {
+      if (!confirm(tr("关闭当前会话？会话历史将保留，工作台仍会运行。", "Close this session? History is kept and the workbench stays running."))) return false;
+      if (current !== view || sessionTransitionPending(id)) return false;
+      await closeRailSession(id, true);
+      return !rail.has(id);
+    }
+    if (panel === "peerPlugins") {
+      btn("peer-plugins").click();
+      if (!pluginDialog.open) fail(tr("请先打开一个可用会话。", "Open a session first."));
+      return pluginDialog.open;
+    }
+    if (panel === "title" || panel === "statusline") return statusDisplay.show(panel);
     if (panel === "appearance") {
       const preferences = box("workspace-preferences");
       if (!preferences.matches(":popover-open")) btn("preferences-button").click();
@@ -3233,6 +3302,17 @@ function renderCommandOptions(view: View): void {
     if (!`${invocation} ${terminalLabel} ${reason}`.toLocaleLowerCase().includes(query)) continue;
     const row = el("li", "stack stack--tight");
     row.append(el("code", "path", invocation), el("p", "small muted break", `${terminalLabel} · ${reason}`));
+    if (nativeProvider && name === "delete") {
+      const overview = button(tr("打开会话总览", "Open Session overview"), () => {
+        if (view !== current || !commandDialog.open) return;
+        commandDialog.close();
+        if (manager.open) manager.close();
+        btn("session-overview-button").click();
+      }, "button--quiet");
+      overview.setAttribute("aria-haspopup", "dialog");
+      overview.setAttribute("aria-controls", "session-overview-dialog");
+      row.append(overview);
+    }
     nodes.push(row);
   }
   management.replaceChildren(...managementRows);
@@ -3961,10 +4041,27 @@ function listen(): void {
   const pathDialog = dialog("session-path-dialog");
   btn("returned-inputs").addEventListener("click", openReturnedInputs);
   returnedDialog.addEventListener("close", () => box("returned-list").replaceChildren());
-  for (const modal of [chooser, manager, commandDialog, promptLibrary, returnedDialog, pathDialog]) {
+  for (const modal of [chooser, manager, commandDialog, promptLibrary, pluginDialog, returnedDialog, pathDialog]) {
     for (const close of modal.querySelectorAll("[data-close]")) close.addEventListener("click", () => modal.close());
   }
   for (const owner of [commandDialog, manager, inspector]) extensionPanel.bind(owner);
+  btn("peer-plugins").addEventListener("click", () => {
+    const view = current;
+    if (!nativeProvider || !view || view.status !== "ready" || follow.active || sessionTransitionPending(view.session.id)) return;
+    openPluginBridge(api, pluginDialog, view.session, "Pi", text => {
+      const safe = /^[!/$]/u.test(text) ? " " + text : text;
+      if (current !== view || !appendToDraft(view.session.id, safe, false)) return false;
+      pluginDialog.close();
+      if (inspector.matches(":modal")) closeDetails(false);
+      prompt.focus();
+      return true;
+    }, session => {
+      remember(session);
+      if (view === current && !follow.active) openSession(session.id, true);
+    }, () => {
+      if (view === current && !follow.active) void runBuiltin(view, { name: "mcp" }, () => {});
+    });
+  });
   btn("prompt-library-button").addEventListener("click", () => {
     const view = current;
     if (!nativeExtraManagement || promptLibrary.open || !extraSession(view) || sessionTransitionPending(view.session.id)) return;

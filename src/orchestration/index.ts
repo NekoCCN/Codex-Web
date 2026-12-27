@@ -1,6 +1,7 @@
 import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { array, dialog, record, WebError, type WireObject } from "../protocol.ts";
+import { profileMutation } from "../provider/controls.ts";
 import { WEB_ACP_RPC, webAcpRequest, type WebAcpRequest } from "../web-acp.ts";
 import { WEB_EXTRA_RPC } from "../web-extra-management.ts";
 import { Acp } from "./acp.ts";
@@ -96,7 +97,7 @@ export class Orchestration {
     const closing = type === "close_session" || type === "release_session" || type === "set_session_archived" && fields.archived;
     const changingAccess = type === "provider_mode" && fields.value !== undefined ||
       type === "provider_configure" && (fields.mode || fields.sandbox || fields.approvalPolicy) ||
-      type === "provider_action" && ["plugin_toggle", "skill_toggle", "mcp_reload"].includes(str(fields.action)) ||
+      type === "provider_action" && (fields.action === "plugin_toggle" || profileMutation(fields.action)) ||
       type === "extension_request" && fields.name === WEB_EXTRA_RPC && record(fields.data).surface === "mode" &&
         record(record(fields.data).input).value !== undefined;
     if (closing || changingAccess) {

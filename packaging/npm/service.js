@@ -130,7 +130,8 @@ async function runManaged(payload, entry, fromScheduler = windows) {
   process.once("SIGINT", stop);
   try {
     child = spawn(bun, ["--no-env-file", entry], {
-      cwd, env: { ...childEnv, CODEX_WEB_SERVICE_STDIN: fromScheduler ? "1" : undefined },
+      cwd, env: { ...childEnv, CODEX_WEB_MANAGED_SERVICE: "1",
+        CODEX_WEB_SERVICE_STDIN: fromScheduler ? "1" : undefined },
       stdio: [fromScheduler ? "pipe" : "ignore", "inherit", "inherit"], windowsHide: true,
     });
     child.stdin?.on("error", error => { if (error.code !== "EPIPE") console.error(error.message); });

@@ -65,7 +65,8 @@ native("Codex skills, hooks, MCP status and effective settings stay scoped to ea
   expect(surfaces).toEqual({ extensions: [], mcpServers: [] });
   const commands = array((await s.request("get_commands")).commands).map(record);
   expect(commands.every(row => row.source === "skill" && String(row.name).startsWith("skill:"))).toBe(true);
-  await s.request("provider_action", { action: "mcp_reload" });
+  await expect(s.request("provider_action", { action: "mcp_reload" })).rejects.toMatchObject({ code: "invalid_request" });
+  await s.request("provider_action", { action: "mcp_reload", directLocal: true, confirmProfile: true });
   for (const value of ["plan", "default", "plan", "default"]) {
     expect(await s.request("provider_mode", { value })).toEqual({ mode: value, changed: true });
     expect(await s.request("provider_mode", { value })).toEqual({ mode: value, changed: false });

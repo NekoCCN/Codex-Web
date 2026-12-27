@@ -158,7 +158,7 @@ export class Rpc {
     }
   }
 
-  async request(method: string, params: WireObject = {}, timeout = 30_000): Promise<WireObject> {
+  async request(method: string, params: WireObject = {}, timeout = 30_000, onSent?: (id: string) => void): Promise<WireObject> {
     if (this.socket && method === "initialize") await this.socket.ready;
     if (this.#failed) return Promise.reject(this.#failed);
     if (this.#pending.size >= 128) return Promise.reject(new WebError(429, "bridge_busy", "Codex 请求过多，请稍后重试。"));
@@ -170,6 +170,7 @@ export class Rpc {
       }, timeout);
       this.#pending.set(id, { method, resolve, reject, timer });
       this.send({ id, method, params });
+      onSent?.(id);
     });
   }
 

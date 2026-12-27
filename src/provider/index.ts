@@ -1,8 +1,10 @@
+import { PeerPlugins } from "../plugin-bridge.ts";
 import { basename, dirname, isAbsolute } from "node:path";
 import { realpath } from "node:fs/promises";
 import { record, WebError, type WireObject } from "../protocol.ts";
 import { Account } from "./account.ts";
 import { Catalog, planOverride } from "./catalog.ts";
+import { profileMutation, providerInspection } from "./controls.ts";
 import { decline } from "./dialogs.ts";
 import { branchThread, checkThread, listHistory, listLoaded, readThread, readTimeline, saveBinding, savedBinding, type Binding } from "./history.ts";
 import { str, Timeline, title } from "./projection.ts";
@@ -25,7 +27,7 @@ export class Provider {
   readonly #tools: ReturnType<typeof webTools>;
   readonly #controller = new AbortController();
   #mutations = 0;
-  #changingSkill = false;
+  #changingProfile = false;
   #boot?: Promise<WireObject>;
 
   constructor(command: readonly [string, ...string[]], cwd: string, readonly onEvent: (frame: WireObject) => void,
@@ -39,7 +41,8 @@ export class Provider {
     const account = new Account(this.#rpc, () => {
       this.#catalog.refresh();
       this.onEvent({ type: "codex_account_changed" });
-    }, () => !this.#mutations && !this.#opening.size && [...this.#sessions.values()].every(s => s.idle && !s.closing));
+    }, () => !this.#mutations && !this.#opening.size && !this.#catalog.mcpLogin.pending &&
+      [...this.#sessions.values()].every(s => s.idle && !s.closing));
     this.#catalog = new Catalog(this.#rpc, account);
     if (!this.#rpc.socket && env.CODEX_HOME && isAbsolute(env.CODEX_HOME)) {
       this.#catalog.skillProfile = { directory: env.CODEX_HOME, home: env.HOME || env.USERPROFILE };
@@ -75,6 +78,7 @@ export class Provider {
     }
     if (!isAbsolute(cwd) || !isAbsolute(path) || await realpath(cwd).catch(() => "") !== cwd) throw stale();
     if (this.#opening.has(path) || [...this.#sessions.values()].some(s => s.path === path)) throw busy();
+    const plugins = fields.peerPlugins instanceof PeerPlugins ? fields.peerPlugins : undefined;
     this.#opening.add(path);
     let id: string | undefined;
     let claimed: string | undefined;
@@ -95,13 +99,31 @@ export class Provider {
           metadata.canAcceptDirectInput === false)) throw stale();
       const updatePlan = existing ? saved?.updatePlan : child || this.#rpc.socket ? undefined : fields.updatePlan !== false;
       const planSource = archived ? "native" : await this.#catalog.planSource(cwd, updatePlan);
+      const overrides = planOverride(planSource);
+      if (plugins) {
+        if (child || existing || this.#rpc.socket) throw stale();
+        await plugins.stage();
+        if (plugins.skills.length) {
+          const names = new Set((await this.#catalog.skills(cwd)).map(row => row.name));
+          if (plugins.skills.some(item => names.has(item.name))) {
+            throw new WebError(409, "plugin_conflict", "该技能名已被本机使用，请改用草稿。");
+          }
+        }
+      }
       const resuming: Resume = { frames: [], size: 0, stale: false };
       if (existing && !archived) this.#resuming.set(existing, resuming);
       const started: WireObject = archived && metadata
         ? { thread: metadata, model: metadata.model, modelProvider: metadata.modelProvider, reasoningEffort: metadata.reasoningEffort }
         : existing
           ? await this.#rpc.request("thread/resume", { threadId: existing, excludeTurns: true, ...planOverride(planSource) }, 60_000)
-          : await this.#rpc.request("thread/start", { cwd, ephemeral: child, ...planOverride(planSource),
+          : await this.#rpc.request("thread/start", { cwd, ephemeral: child, ...overrides,
+            ...(plugins && {
+              selectedCapabilityRoots: plugins.skills.map(({ name, path }) => ({
+                id: name, location: { type: "environment", environmentId: "local", path: dirname(path) },
+              })),
+              config: { ...overrides.config, ...Object.fromEntries(Object.entries(plugins.servers)
+                .map(([name, server]) => ["mcp_servers." + name + ".url", server.url])) },
+            }),
             ...(child && { sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user" }),
             ...(!child && this.#tools.size ? { dynamicTools: toolSpecs(this.#tools) } : {}) }, 60_000);
       const thread = checkThread(started.thread, cwd, existing);
@@ -117,7 +139,7 @@ export class Provider {
         started.thread = thread;
       }
       const history = existing ? await readTimeline(this.#rpc, thread, binding.plans) : new Timeline();
-      const session = new Session(this.#catalog, this.onEvent, path, child, binding, started, history, fields.auto_title === true, planSource);
+      const session = new Session(this.#catalog, this.onEvent, path, child, binding, started, history, fields.auto_title === true, planSource, plugins);
       session.archived = archived;
       await Promise.all([session.loadModels().catch(() => {}), !archived && session.refreshQueue().catch(() => {})]);
       if (!saved && !child) await saveBinding(path, binding, true);
@@ -137,6 +159,7 @@ export class Provider {
       history.hydratedTurns.clear();
       return { sessionId: session.route, state: session.state(), attached: false, shared: !!this.#rpc.socket };
     } catch (error) {
+      await plugins?.close();
       if (id) await this.#rpc.request("thread/unsubscribe", { threadId: id }, 5000).catch(() => {});
       throw error;
     } finally {
@@ -187,26 +210,30 @@ export class Provider {
     if (this.#controller.signal.aborted) throw disconnected();
     const protocol = await (this.#boot ??= this.#initialize());
     if (type === "codex_account") return this.#catalog.identity.request(fields);
-    const write = !type.startsWith("get_") && !["set_client_info", "list_sessions", "codex_read", "codex_history",
+    const inspect = type === "provider_action" && providerInspection(fields.action);
+    const write = !inspect && !type.startsWith("get_") && !["set_client_info", "list_sessions", "codex_read", "codex_history",
       "codex_loaded", "provider_options", "read_project_file"].includes(type);
     if (write && this.#catalog.identity.switching) {
       throw new WebError(409, "account_busy", "Codex 账号正在切换。请先完成或取消授权。");
     }
-    if (write && this.#changingSkill) throw busy();
-    const skill = type === "provider_action" && fields.action === "skill_toggle";
-    if (skill) {
-      if (this.#mutations || [...this.#sessions.values()].some(session => !session.idle || session.closing)) {
-        throw new WebError(409, "skill_busy", "技能配置影响所有会话，请等待回合、审批和队列结束后重试。");
+    if (write && this.#changingProfile) throw busy();
+    const change = type === "provider_action" && profileMutation(fields.action);
+    if (change) {
+      if (this.#mutations || this.#opening.size || this.#catalog.mcpLogin.pending ||
+          [...this.#sessions.values()].some(session => !session.idle || session.closing)) {
+        throw new WebError(409, fields.action === "skill_toggle" ? "skill_busy" : "resource_busy",
+          "操作影响所有会话，请等待回合、审批、队列和 MCP 授权结束后重试。");
       }
-      this.#changingSkill = true;
+      this.#changingProfile = true;
     }
     if (write) this.#mutations++;
     try { return await this.#request(type, fields, timeout, protocol); }
     finally {
       if (write) this.#mutations--;
-      if (skill) {
-        this.#changingSkill = false;
-        this.#receive("skills/changed", {});
+      if (change) {
+        this.#changingProfile = false;
+        if (fields.action === "skill_toggle" || fields.action === "plugin_manage" || fields.action === "import_project") this.#receive("skills/changed", {});
+        if (fields.action !== "skill_toggle" && fields.action !== "mcp_login") this.#surfacesChanged();
       }
     }
   }
@@ -233,7 +260,21 @@ export class Provider {
     return session.request(type, fields, timeout);
   }
 
+  #surfacesChanged() {
+    for (const active of this.#sessions.values()) this.onEvent({ type: "loaded_surfaces_changed", sessionId: active.route });
+  }
+
   #receive(method: string, params: WireObject, id?: string | number) {
+    if (id === undefined && method.startsWith("externalAgentConfig/import/")) {
+      if (method === "externalAgentConfig/import/completed") this.#catalog.imports.completed(params);
+      return;
+    }
+    if (id === undefined && this.#catalog.diagnostics.receive(method, params)) return;
+    if (id === undefined && method === "mcpServer/oauthLogin/completed") {
+      this.#catalog.mcpLogin.completed(params);
+      this.#surfacesChanged();
+      return;
+    }
     if (id === undefined && method.startsWith("account/")) {
       this.#catalog.identity.event(method, params);
       return;

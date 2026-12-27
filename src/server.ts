@@ -8,7 +8,7 @@ import { CodexHistory } from "./codex-history.ts";
 import { CliHistory, historyQuarantineSupported, quarantineCliHistory, sessionDirName } from "./cli-history.ts";
 import type { HistoryDeleteStatus, ScopedSummary } from "./cli-history.ts";
 import { COMPOSER_FILE_BYTES } from "./composer-attachments.ts";
-import { providerControl, providerSettings } from "./provider/controls.ts";
+import { profileMutation, providerControl, providerSettings } from "./provider/controls.ts";
 import { Engine } from "./engine.ts";
 import type { EngineStatus } from "./engine.ts";
 import { modelTarget } from "./model-options.ts";
@@ -34,8 +34,11 @@ import { linkPagePath, linkReturn, loginPage } from "./web-login.ts";
 import { MAX_WORKSPACE_UPLOAD_BYTES, WorkspaceAccess, workspacePlatform } from "./workspace-access.ts";
 import { sameDirectoryIdentity } from "./cli-history-identity.ts";
 import { diffQuery, workspaceDiff } from "./workspace-diff.ts";
+import { createWorktree, treeQuery, workspaceTrees } from "./workspace-trees.ts";
+import { threadToolRequest } from "./provider/thread-tools.ts";
 import { fileQuery, workspaceFiles } from "./workspace-files.ts";
 import { downloadWorkspaceFile } from "./workspace-download.ts";
+import { pluginBridge, pluginInput } from "./plugin-bridge.ts";
 import { WorkbenchState, workbenchMutation } from "./workbench-state.ts";
 import { WEB_ACP_BYTES, webAcpRequest } from "./web-acp.ts";
 import { WEB_EXTRA_BYTES, webExtraRequest } from "./web-extra-management.ts";
@@ -697,6 +700,19 @@ export async function startApp(settings: AppSettings) {
         const reply = json({ ...data, canManage: data.shared !== true });
         reply.headers.set("Cache-Control", "no-store");
         return reply;
+      } else if (settings.nativeProvider && pathname === "/api/plugin-bridge") {
+        if (!localRequest || engine.capabilities.has("codex_shared") || engine.scope.env?.CODEX_WEB_APP_SERVER_SOCKET !== undefined ||
+            [engineEnv, settings.webEnv].some(env => env?.CODEX_WEB_MANAGED_SERVICE === "1" || env?.CODEX_WEB_SERVICE_STDIN === "1")) {
+          throw new WebError(403, "plugin_local_only", "跨平台插件仅限本机直连独立工作台。");
+        }
+        if (searchParams.size) throw new WebError(400, "invalid_request", "不支持查询参数。");
+        const input = pluginInput.parse(await payload(request, 4096));
+        listener?.timeout(request, 90);
+        const result = await pluginBridge(engineEnv, input, AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]),
+          id => sessions.downloadWorkspace(id), (cwd, plugins) => sessions.create(cwd, undefined, undefined, plugins), cliProfileDir);
+        const reply = json(result, input.action === "start" ? 201 : 200);
+        reply.headers.set("Cache-Control", "no-store");
+        return reply;
       } else if (pathname === "/api/workbench-state") {
         workbenchState.mutate(workbenchMutation.parse(await payload(request, 64 * 1024)));
         fanout({ type: "workbench-state-changed" });
@@ -962,9 +978,41 @@ export async function startApp(settings: AppSettings) {
         }
         return await downloadWorkspaceFile(workspace, paths[0], request.headers);
       }
-      const route = /^\/api\/sessions\/([a-z0-9-]+)(?:\/(options|model-preview|details|queue|tree|branch-runtime|instructions|capabilities|activity|native-runtime|todo-history|workbench-status|actions|acp|extra|files|changes|provider|provider-settings|provider-actions|branch-options|branches|handoff|last-assistant|transcript(?:\/content)?))?$/i.exec(pathname);
+      const route = /^\/api\/sessions\/([a-z0-9-]+)(?:\/(options|model-preview|details|queue|tree|branch-runtime|instructions|capabilities|activity|native-runtime|todo-history|workbench-status|actions|acp|extra|files|changes|worktrees|thread-tools|provider|provider-settings|provider-actions|branch-options|branches|handoff|last-assistant|transcript(?:\/content)?))?$/i.exec(pathname);
       if (route) {
         const id = sessionKey.parse(route[1]);
+        if (settings.nativeProvider && route[2] === "thread-tools") {
+          if (request.method !== "POST") throw new WebError(405, "method_refused", "此 HTTP 方法不可用。");
+          if (searchParams.size) throw new WebError(400, "invalid_request", "请求参数不正确。");
+          if (!localRequest || engine.capabilities.has("codex_shared")) throw new WebError(403, "local_only", "仅限本机直连独立 Codex。");
+          const input = threadToolRequest.parse(await payload(request, 64 * 1024));
+          const fields = { ...input, directLocal: true };
+          listener?.timeout(request, 180);
+          if (input.action !== "sample") return Response.json(await sessions.provider(id, "get_thread_tool", fields), { headers });
+          const cancel = () => void sessions.provider(id, "get_thread_tool", { action: "cancel", ticket: input.ticket, directLocal: true }).catch(() => {});
+          request.signal.throwIfAborted();
+          request.signal.addEventListener("abort", cancel, { once: true });
+          try { return Response.json(await sessions.provider(id, "sample_thread", fields), { headers }); }
+          finally { request.signal.removeEventListener("abort", cancel); }
+        }
+        if (settings.nativeProvider && route[2] === "worktrees") {
+          if (request.method !== "POST") throw new WebError(405, "method_refused", "此 HTTP 方法不可用。");
+          if (searchParams.size) throw new WebError(400, "invalid_request", "请求参数不正确。");
+          const input = treeQuery.parse(await payload(request, 16_384));
+          const local = localRequest && !engine.capabilities.has("codex_shared");
+          if (input.action !== "list" && !local) throw new WebError(403, "local_only", "工作树与附加目录管理仅限本机直连独立 Codex。");
+          const cwd = await sessions.downloadWorkspace(id);
+          if (input.action === "roots" || input.action === "set-roots") {
+            return json(await sessions.workspaceRoots(id, input.action === "set-roots" ? input.selection : undefined));
+          }
+          listener?.timeout(request, 100);
+          const signal = AbortSignal.any([request.signal, AbortSignal.timeout(45_000)]);
+          const result = input.action === "continue" ? await sessions.branchWeb(id, { kind: "clone" }, input.cwd)
+            : input.action === "create" ? await createWorktree(cwd, workspaces, input, signal)
+            : await workspaceTrees(cwd, workspaces, local, signal);
+          if (cwd !== await sessions.downloadWorkspace(id)) throw new WebError(409, "session_changed", "会话已切换。");
+          return json(result, input.action === "list" ? 200 : 201);
+        }
         if (settings.nativeProvider && route[2] === "changes") {
           if (request.method !== "POST") throw new WebError(405, "method_refused", "此 HTTP 方法不可用。");
           if (searchParams.size) throw new WebError(400, "invalid_request", "请求参数不正确。");
@@ -985,25 +1033,38 @@ export async function startApp(settings: AppSettings) {
         }
         if (settings.nativeProvider && route[2]?.startsWith("provider")) {
           if (searchParams.size) throw new WebError(400, "invalid_request", "请求参数不正确。");
+          const managed = [engineEnv, settings.webEnv].some(env => env?.CODEX_WEB_MANAGED_SERVICE === "1" || env?.CODEX_WEB_SERVICE_STDIN === "1");
           listener?.timeout(request, 65);
           if (request.method === "GET" && route[2] === "provider") {
             const options = await sessions.provider(id, "provider_options", { directLocal: localRequest });
+            options.localNative = localRequest && !managed && !engine.capabilities.has("codex_shared") &&
+              engine.scope.env?.CODEX_WEB_APP_SERVER_SOCKET === undefined;
             return jsonWithin(options, 4 * 1024 * 1024) ?? apiJson(options);
           }
           if (request.method !== "POST" || route[2] === "provider") throw new WebError(405, "method_refused", "此 HTTP 方法不可用。");
           const input = await payload(request, MAX_JSON_BYTES);
           if (route[2] === "provider-settings") return json(await sessions.provider(id, "provider_configure", providerSettings.parse(input)));
           const action = providerControl.parse(input);
-          const toggle = action.action === "plugin_toggle" || action.action === "skill_toggle";
-          if (toggle && (!localRequest || engine.capabilities.has("codex_shared"))) {
-            throw new WebError(403, "local_only", "技能和插件切换仅限本机直连独立 Codex。");
+          const localOnly = profileMutation(action.action) || ["report", "plugin_toggle", "mcp_login_status", "provider_review", "import_inventory"].includes(action.action);
+          const profileAccess = ["report", "plugin_manage", "plugin_read", "mcp_toggle", "mcp_login", "mcp_login_status", "provider_review",
+            "provider_default", "experimental_toggle", "import_project", "import_inventory"].includes(action.action) ||
+            action.action === "resources" && ["mcp", "experimental", "providers", "warnings"].includes(action.kind);
+          const direct = localRequest && !engine.capabilities.has("codex_shared") &&
+            engine.scope.env?.CODEX_WEB_APP_SERVER_SOCKET === undefined && !(profileAccess && managed);
+          if (localOnly && !direct) {
+            throw new WebError(403, "local_only", "此操作仅限本机直连独立 Codex。");
           }
-          const result = await sessions.provider(id, "provider_action", { ...action, ...((toggle || String(action.action) === "resources") && { directLocal: localRequest }) });
+          const result = await sessions.provider(id, "provider_action", { ...action, directLocal: direct });
+          if (action.action === "report") {
+            return Response.json({ archive: result.archive }, { headers: { ...headers, "Cache-Control": "no-store" } });
+          }
           // The provider bounds the Markdown body at 8 MiB before JSON escaping.
           if (action.action === "export_markdown" && typeof result.markdown === "string" && Buffer.byteLength(result.markdown) <= 8 * 1024 * 1024) {
             return Response.json({ markdown: result.markdown }, { headers });
           }
-          return json(result);
+          const reply = json(result);
+          if (profileAccess) reply.headers.set("Cache-Control", "no-store");
+          return reply;
         }
         if (route[2] === "acp" || route[2] === "extra") {
           if (request.method !== "POST") throw new WebError(405, "method_refused", "该 HTTP 方法不可用。");

@@ -1,7 +1,13 @@
 import { workspaceChanges } from "./workspace-diff.ts";
+import { workspaceTrees } from "./workspace-trees.ts";
+import { workspaceRoots } from "./workspace-roots.ts";
+import { connectionStatus, sideQuestion, threadMemory } from "./thread-tools.ts";
 import { button, el, field, list, num, object, str, type Wire } from "./dom.ts";
+import { markdownPreview } from "./provider-markdown.ts";
+import { reportControls } from "./provider-report.ts";
 import { choice, section, type PanelActions } from "./provider-panel.ts";
 import { resourceGroup, skillGroup } from "./provider-resources.ts";
+import { projectImport } from "./provider-import.ts";
 import { tr, uiLocale } from "./locale.ts";
 
 const note = (value: string) => el("p", "muted small break", value);
@@ -161,6 +167,10 @@ export function providerControls(state: Wire, actions: PanelActions) {
   if (Array.isArray(state.queue)) parts.push(queue(state, actions));
   if (Array.isArray(state.terminals)) parts.push(processes(state, actions));
   parts.push(workspaceChanges(str(state.diff), actions));
+  parts.push(workspaceTrees(actions));
+  parts.push(workspaceRoots(actions));
+  parts.push(threadMemory(state, actions), sideQuestion(state, actions));
+  parts.push(connectionStatus("remote", state, actions), connectionStatus("voice", state, actions));
   parts.push(section("brief", tr("项目说明与会话回顾", "Project instructions and recap"),
     note(tr("先将请求写入草稿，检查后再发送。发送会调用模型，可能产生费用。",
       "Add a request to your draft and review it before sending. Sending uses the model and may incur charges.")),
@@ -174,24 +184,26 @@ export function providerControls(state: Wire, actions: PanelActions) {
     note(tr("下载当前分支的用户和助手正文，可能包含项目提示词。分享前请检查内容。",
       "Download user and assistant text from this branch. Check for project instructions before sharing.")),
     button(tr("导出 Markdown", "Export Markdown"), () => run("export_markdown"))));
+  parts.push(markdownPreview(actions), reportControls(state, actions));
   const resources = el("div", "stack stack--tight");
-  const hooks = list(state.hooks).map(object);
-  const items = el("div", "provider-list stack stack--tight");
-  for (const item of hooks) {
-    const row = el("div", "break small");
-    row.append(el("strong", "", str(item.name)), item.enabled ? tr(" · 启用", " · Enabled") : tr(" · 停用", " · Disabled"));
-    items.append(row);
-  }
   resources.append(skillGroup(state, actions),
+    projectImport(state, actions),
     resourceGroup("layers", tr("配置来源与优先级", "Configuration sources and priority"), actions),
+    resourceGroup("warnings", tr("原生警告", "Native warnings"), actions),
     resourceGroup("providers", tr("模型提供商", "Model providers"), actions),
     resourceGroup("profiles", tr("权限配置列表", "Permission profiles"), actions),
     resourceGroup("experimental", tr("实验功能状态", "Experimental feature status"), actions),
-    section("hooks", tr("钩子", "Hooks") + (Array.isArray(state.hooks) ? " · " + hooks.length : ""),
-      hooks.length ? items : note(Array.isArray(state.hooks) ? tr("没有条目。", "No entries.") : tr("未报告。", "Not reported."))),
+    resourceGroup("hooks", tr("钩子", "Hooks") + (Array.isArray(state.hooks) ? " · " + state.hooks.length : ""), actions),
     resourceGroup("mcp", tr("MCP 服务", "MCP servers"), actions),
-    resourceGroup("plugins", tr("插件", "Plugins"), actions), resourceGroup("apps", tr("应用", "Apps"), actions));
-  resources.append(button(tr("重新加载 MCP", "Reload MCP"), () => run("mcp_reload")));
+    resourceGroup("plugins", tr("已安装插件", "Installed plugins"), actions),
+    resourceGroup("marketplace", tr("插件市场", "Marketplace"), actions),
+    resourceGroup("apps", tr("应用", "Apps"), actions));
+  if (state.manageResources) resources.append(button(tr("重新加载 MCP", "Reload MCP"), () => {
+    if (confirm(tr("重新加载所有 MCP 服务？共用该 Codex 配置的会话可能启动已配置的本地程序或连接网络服务。请先核对配置。",
+      "Reload all MCP servers? Sessions using this Codex profile may start configured programs or connect to network services. Check their settings first."))) {
+      run("mcp_reload", { confirmProfile: true });
+    }
+  }));
   parts.push(section("resources", tr("配置、技能与扩展", "Configuration, skills and extensions"), resources));
   return parts;
 }

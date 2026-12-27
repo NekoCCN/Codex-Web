@@ -4,6 +4,7 @@ import {
   BUILTIN_COMMAND_NAMES,
   opensReadOnlyView,
   parseBuiltinInput,
+  terminalCommandReason,
 } from "../src/web/builtin-commands.ts";
 
 describe("builtin command allowlist", () => {
@@ -14,9 +15,15 @@ describe("builtin command allowlist", () => {
     expect(parseBuiltinInput("/rules ../AGENTS.md").kind).toBe("malformed");
   });
 
-  test.each(["/theme", "/keybindings", "/clear", "/pwd", "/providers", "/profiles", "/init", "/experimental", "/debug-config", "/recap"])("%s opens a Web control without accepting terminal options", text => {
+  test.each(["/title", "/statusline", "/remote", "/rc", "/voice", "/raw", "/multi-agents", "/debug", "/feedback", "/import", "/memories", "/btw", "/side", "/plugin-bridge", "/cd", "/add-dir", "/warnings", "/marketplace", "/worktree", "/pi-plugins", "/theme", "/keybindings", "/clear", "/pwd", "/providers", "/profiles", "/init", "/experimental", "/debug-config", "/recap"])("%s opens a Web control without accepting terminal options", text => {
     expect(opensReadOnlyView(text)).toBe(true);
     expect(parseBuiltinInput(text + " set").kind).toBe("malformed");
+  });
+
+  test.each(["/quit", "/exit"])("%s requires an idle tab and does not accept arguments", text => {
+    expect(parseBuiltinInput(text).kind).toBe("builtin");
+    expect(opensReadOnlyView(text)).toBe(false);
+    expect(parseBuiltinInput(text + " now").kind).toBe("malformed");
   });
 
   test("every picker entry invokes its own parse path", () => {
@@ -208,21 +215,18 @@ describe("fast parameters", () => {
 });
 
 describe("known TUI-only commands never reach the model", () => {
+  test("permanent deletion stays terminal-only and points to reversible archive options", () => {
+    expect(terminalCommandReason("delete")).toContain("/archive");
+    expect(parseBuiltinInput("/delete --force")).toEqual({ kind: "tui-only", name: "delete" });
+    expect(opensReadOnlyView("/delete")).toBe(false);
+    expect(parseBuiltinInput("/archive")).toEqual({ kind: "builtin", command: { name: "archive" } });
+  });
+
   test.each([
     ["/reasoning off"],
     ["/efforts high"],
     ["/delete"],
-    ["/worktree"],
-    ["/quit"],
-    ["/exit"],
-    ["/feedback"],
-    ["/debug"],
-    ["/statusline"],
-    ["/title"],
-    ["/import"],
-    ["/add-dir"],
     ["/ide"],
-    ["/remote"],
     ["/resume-remote"],
   ])("%s is reported as unsupported in the browser", (text) => {
     const parsed = parseBuiltinInput(text);
@@ -230,9 +234,9 @@ describe("known TUI-only commands never reach the model", () => {
   });
 
   test("unsupported form carries the name for the UI report", () => {
-    expect(parseBuiltinInput("/quit")).toEqual({
+    expect(parseBuiltinInput("/ide")).toEqual({
       kind: "tui-only",
-      name: "quit",
+      name: "ide",
     });
   });
 });
@@ -251,7 +255,7 @@ describe("malformed builtin attempts never fall through", () => {
     ["control code is rejected", "/rename \u0001"],
     ["control glued to a builtin head is refused", "/model\u0000"],
     ["vertical tab glued to a builtin head is refused", "/copy\u000b"],
-    ["control glued to a TUI-only head is refused", "/quit\u0000"],
+    ["control glued to a TUI-only head is refused", "/ide\u0000"],
     ["persistence flag is rejected", "/model --default"],
     ["extra arguments are rejected", "/copy all"],
   ])("%s", (_label, text) => {

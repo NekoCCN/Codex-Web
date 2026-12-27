@@ -2,6 +2,11 @@ import { z } from "zod";
 
 const id = z.string().min(1).max(200).regex(/^[\w.-]+$/u);
 const opaque = z.string().regex(/^[0-9a-f]{64}$/u);
+const confirmProfile = z.literal(true);
+export const profileMutation = (action: unknown) =>
+  ["skill_toggle", "plugin_manage", "mcp_toggle", "mcp_login", "mcp_reload", "provider_default", "experimental_toggle", "import_project"].includes(String(action));
+export const providerInspection = (action: unknown) =>
+  ["resources", "plugin_read", "mcp_login_status", "provider_review", "export_markdown", "import_inventory"].includes(String(action));
 const prompt = z.string().max(200_000).refine(text => text.trim().length > 0 && !text.includes("\0"));
 
 export const providerSettings = z.strictObject({
@@ -13,6 +18,8 @@ export const providerSettings = z.strictObject({
 }).refine(settings => Object.keys(settings).length > 0);
 
 export const providerControl = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("report"), confirmed: z.literal(true), includeDetails: z.boolean(),
+    reason: z.string().trim().max(2000).regex(/^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]*$/u) }),
   z.strictObject({
     action: z.literal("review"),
     target: z.enum(["uncommittedChanges", "baseBranch", "commit", "custom"]),
@@ -39,12 +46,22 @@ export const providerControl = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("queue_start"), id }),
   z.strictObject({ action: z.literal("queue_update"), id, text: prompt }),
   z.strictObject({ action: z.literal("queue_reorder"), ids: z.array(id).min(1).max(256).refine(ids => new Set(ids).size === ids.length) }),
-  z.strictObject({ action: z.literal("mcp_reload") }),
-  z.strictObject({ action: z.literal("resources"), kind: z.enum(["mcp", "plugins", "apps", "skills", "providers", "experimental", "profiles", "layers"]),
-    offset: z.int().nonnegative().optional() }).refine(input => input.kind === "skills" || input.offset === undefined),
-  z.strictObject({ action: z.literal("plugin_read"), id: opaque }),
+  z.strictObject({ action: z.literal("mcp_reload"), confirmProfile }),
+  z.strictObject({ action: z.literal("mcp_toggle"), id: opaque, enabled: z.boolean(), confirmProfile }),
+  z.strictObject({ action: z.literal("mcp_login"), id: opaque, confirmProfile }),
+  z.strictObject({ action: z.literal("mcp_login_status"), attempt: z.uuid() }),
+  z.strictObject({ action: z.literal("provider_review"), id: opaque }),
+  z.strictObject({ action: z.literal("import_inventory"), source: z.enum(["claude-code", "cursor"]) }),
+  z.strictObject({ action: z.literal("import_project"), source: z.enum(["claude-code", "cursor"]), id: opaque, confirmProject: z.literal(true) }),
+  z.strictObject({ action: z.literal("provider_default"), id: opaque, revision: opaque, confirmProfile }),
+  z.strictObject({ action: z.literal("experimental_toggle"), id: opaque, enabled: z.boolean(), confirmRuntime: z.literal(true) }),
+  z.strictObject({ action: z.literal("resources"), kind: z.enum(["mcp", "plugins", "marketplace", "apps", "skills", "providers", "experimental", "profiles", "layers", "hooks", "warnings"]),
+    offset: z.int().nonnegative().optional() }).refine(input => ["skills", "marketplace", "plugins"].includes(input.kind) || input.offset === undefined),
+  z.strictObject({ action: z.literal("plugin_read"), id: opaque, marketplace: z.boolean().optional() }),
+  z.strictObject({ action: z.literal("plugin_manage"), id: opaque, marketplace: z.boolean(), revision: opaque, confirmProfile,
+    operation: z.enum(["install", "uninstall", "enable", "disable"]) }),
   z.strictObject({ action: z.literal("plugin_toggle"), id: opaque, enabled: z.boolean() }),
-  z.strictObject({ action: z.literal("skill_toggle"), id: opaque, enabled: z.boolean(), confirmProfile: z.literal(true) }),
+  z.strictObject({ action: z.literal("skill_toggle"), id: opaque, enabled: z.boolean(), confirmProfile }),
 ]);
 
 type Limit = { usedPercent: number; resetsAt?: number; windowDurationMins?: number };
@@ -52,7 +69,9 @@ type Feature = { name: string; enabled: boolean };
 
 export type ProviderSettings = z.infer<typeof providerSettings>;
 export type ProviderControl = z.infer<typeof providerControl>;
+export type ResourceChange = Extract<ProviderControl, { action: "plugin_manage" | "mcp_reload" | "mcp_toggle" | "mcp_login" }>;
 export type ProviderOptions = {
+  manageResources?: boolean;
   shared?: boolean;
   updatePlanSource?: "web" | "profile" | "native";
   mode: "default" | "plan";

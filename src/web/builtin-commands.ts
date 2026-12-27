@@ -56,6 +56,9 @@ const terminalReasons = {
 } satisfies Record<keyof typeof terminalCommandGroups, string>;
 
 export function terminalCommandReason(name: TuiOnlyName | "reasoning" | "efforts"): string {
+  if (name === "delete") return tr(
+    "永久删除会一并清除所有子会话。用 /archive 管理归档，或在「会话总览 → 已归档」中恢复。",
+    "Permanent deletion also removes spawned threads. Use /archive for archive options, or restore from Session overview → Archived.");
   if (name === "reasoning" || name === "efforts") return terminalReasons.settings;
   for (const [group, commands] of Object.entries(terminalCommandGroups)) {
     if ((commands as readonly TuiOnlyName[]).includes(name)) return terminalReasons[group as keyof typeof terminalReasons];
@@ -86,6 +89,7 @@ export type BuiltinParseResult =
 export function opensReadOnlyView(text: string): boolean {
   const parsed = parseBuiltinInput(text);
   return parsed.kind === "builtin" &&
+    parsed.command.name !== "quit" && parsed.command.name !== "exit" &&
     [...panelCommands.map(([name]) => name), "session", "tree", "todo", "rules", "tasks", "help", "hotkeys", "reasoning", "efforts", "settings", "setting"].includes(parsed.command.name);
 }
 

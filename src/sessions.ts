@@ -1,3 +1,5 @@
+import type { PeerPlugins } from "./plugin-bridge.ts";
+import { SessionWorkspaceRoots } from "./workspace-roots.ts";
 import { link, lstat, mkdir, readFile, readdir, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { z } from "zod";
@@ -32,6 +34,7 @@ import { projectWebAcpReply, WEB_ACP_RPC, webAcpWrites } from "./web-acp.ts";
 import type { WebAcpRequest } from "./web-acp.ts";
 import { projectWebExtraReply, WEB_EXTRA_RPC, webExtraWrites, type WebExtraRequest } from "./web-extra-management.ts";
 import { verifyWindowsTerminalAcl } from "./windows-terminal-acl.ts";
+import { profileMutation, providerInspection } from "./provider/controls.ts";
 
 const savedSession = z.strictObject({
   id: sessionKey,
@@ -110,6 +113,7 @@ const closeState = z.object({
 const hasActiveTurn = (current: z.infer<typeof closeState>) =>
   current.isStreaming || current.isCompacting || current.isBashRunning || current.runPaused;
 type LiveSession = { readonly cwd: string; readonly route: string; readonly host: Engine["status"]; readonly runtime?: NativeRuntimeBinding;
+  workspaceRoots?: SessionWorkspaceRoots;
   readonly speed?: StreamSpeed; running: boolean; transcriptRevision?: number; monitors?: MonitorSnapshot;
   monitorEnded?: MonitorEnded[]; shellAge?: BackgroundAge[]; shellRoster?: ShellSnapshot };
 
@@ -178,7 +182,7 @@ export class Sessions {
 
   workspaceInUse(path: string, retained: ReadonlySet<string>): boolean {
     return [...this.#attaching].some(row => row.cwd === path) ||
-      [...this.#live.values()].some(live => live.cwd === path) ||
+      [...this.#live.values()].some(live => live.cwd === path || live.workspaceRoots?.has(path)) ||
       [...this.#rows.values()].some(row => retained.has(row.id) && row.cwd === path);
   }
 
@@ -325,7 +329,7 @@ export class Sessions {
    * available, the native runtime places the new journal itself (pathless open)
    * under the shared profile bucket and binds the durable id. Otherwise the
    * legacy private dataDir journal is used, never a silent half-shared mix. */
-  async create(cwd: string, name?: string, updatePlan?: boolean): Promise<SessionView> {
+  async create(cwd: string, name?: string, updatePlan?: boolean, peerPlugins?: PeerPlugins): Promise<SessionView> {
     const key = await this.#requireWorkspace(cwd);
     const id = sessionKey.parse(crypto.randomUUID());
     const base = { id, cwd, name: name ?? "新会话", updatedAt: Date.now(), archived: false, settled: false,
@@ -335,7 +339,7 @@ export class Sessions {
     if (sharedDir !== undefined) {
       const durable = crypto.randomUUID();
       const row: SavedSession = { ...base, nativeId: durable, shared: true };
-      await this.#open(row, { durableId: durable, nativePlaced: { profileDir: sharedDir }, publishName: true });
+      await this.#open(row, { durableId: durable, nativePlaced: { profileDir: sharedDir }, publishName: true, peerPlugins });
       try {
         await this.#persist(id, () => row);
       } catch (error) {
@@ -346,7 +350,7 @@ export class Sessions {
       }
       return this.#view(row);
     }
-    const initial = await this.#open(base, { publishName: true, updatePlan });
+    const initial = await this.#open(base, { publishName: true, updatePlan, peerPlugins });
     const row: SavedSession = this.engine.scope?.dataDir && typeof initial.sessionId === "string"
       ? { ...base, nativeId: initial.sessionId } : base;
     try {
@@ -374,14 +378,14 @@ export class Sessions {
   }
 
   async #open(row: SavedSession, opts: { branchNativeId?: string; sourcePath?: string; durableId?: string; updatePlan?: boolean;
-    publishName?: boolean; nativePlaced?: { profileDir: string } } = {}): Promise<WireObject> {
+    peerPlugins?: PeerPlugins; publishName?: boolean; nativePlaced?: { profileDir: string } } = {}): Promise<WireObject> {
     this.#attaching.add(row);
     try { return await this.#openNative(row, opts); }
     finally { this.#attaching.delete(row); }
   }
 
   async #openNative(row: SavedSession, opts: { branchNativeId?: string; sourcePath?: string; durableId?: string; updatePlan?: boolean;
-    publishName?: boolean; nativePlaced?: { profileDir: string } }): Promise<WireObject> {
+    peerPlugins?: PeerPlugins; publishName?: boolean; nativePlaced?: { profileDir: string } }): Promise<WireObject> {
     if (this.workspaces instanceof WorkspaceAccess && !this.engine.status.online) await this.workspaces.verifyEngineDirectory(this.engine.cwd);
     await this.#requireRowWorkspace(row);
     // Native-placed (shared) opens omit sessionPath: the runtime generates the
@@ -396,6 +400,7 @@ export class Sessions {
       auto_title: row.autoTitle === true,
     };
     if (opts.updatePlan !== undefined) fields.updatePlan = opts.updatePlan;
+    if (opts.peerPlugins) fields.peerPlugins = opts.peerPlugins;
     if (opts.durableId !== undefined) fields.durableSessionId = opts.durableId;
     const result = await this.engine.request("open_session", fields, 60_000).catch(error => {
       if (opts.branchNativeId !== undefined) nativeBranchError(error);
@@ -1409,8 +1414,9 @@ export class Sessions {
 
   /** Creates a separate active Web session. Apply editorText only to its composer;
    * it is never prompted by Sessions. A cancellation has no session to select. */
-  async branchWeb(id: SessionKey, selection: BranchSelection): Promise<BranchResult> {
-    if (this.engine.scope?.dataDir) return this.branchFrom(await this.#threadSource(id), selection);
+  async branchWeb(id: SessionKey, selection: BranchSelection, targetCwd?: string): Promise<BranchResult> {
+    if (this.engine.scope?.dataDir) return this.branchFrom(await this.#threadSource(id), selection, targetCwd);
+    if (targetCwd !== undefined) throw staleBranch();
     if (this.#releasing.has(id)) throw releaseInProgress();
     const loaded = await this.#webBranchSource(id);
     if (!loaded) throw staleBranch();
@@ -1429,16 +1435,22 @@ export class Sessions {
   }
 
   /** See branchOptionsFor for source resolution. Returns the same result as branchWeb. */
-  async branchFrom(source: ScopedBranchSource, selection: BranchSelection): Promise<BranchResult> {
+  async branchFrom(source: ScopedBranchSource, selection: BranchSelection, targetCwd?: string): Promise<BranchResult> {
     const workspaceKey = await this.#authorizeBranchSource(source.cwd, source.workspaceKey);
+    if (targetCwd !== undefined && (!this.engine.scope?.dataDir || selection.kind !== "clone")) throw staleBranch();
     if (this.engine.scope?.dataDir) {
       const { cwd, nativeSessionId: id } = source;
+      const destination = targetCwd ?? cwd;
+      const targetKey = destination === cwd ? workspaceKey : await this.#requireWorkspace(destination);
       const options = await this.#threadOptions(source);
       if (selection.kind === "clone" ? !options.canClone : !options.forkMessages.some(item => item.entryId === selection.entryId)) throw staleBranch();
+      if (destination !== cwd) await this.#requireWorkspace(destination, targetKey);
       const fork = await this.engine.request("codex_branch", { cwd, id,
+        ...(destination !== cwd && { targetCwd: destination }),
         ...(selection.kind === "fork" ? { entryId: selection.entryId } : {}) }, 60_000);
-      if (fork.cwd !== cwd || typeof fork.id !== "string" || fork.id === id || !fork.id) throw staleBranch();
-      const session = await this.resumeCli({ cwd, workspaceKey, nativeSessionId: fork.id, sourcePath: "codex:" + fork.id },
+      if (fork.cwd !== destination || typeof fork.id !== "string" || fork.id === id || !fork.id) throw staleBranch();
+      if (destination !== cwd) await this.#requireWorkspace(cwd, workspaceKey);
+      const session = await this.resumeCli({ cwd: destination, workspaceKey: targetKey, nativeSessionId: fork.id, sourcePath: "codex:" + fork.id },
         typeof fork.name === "string" ? fork.name : selection.kind === "clone" ? "副本" : "分支");
       return { session, ...(typeof fork.editorText === "string" ? { editorText: fork.editorText } : {}) };
     }
@@ -1555,7 +1567,21 @@ export class Sessions {
     return { session: this.#view(row), ...(branch.editorText !== undefined ? { editorText: branch.editorText } : {}) };
   }
 
-  async provider(id: SessionKey, method: "provider_options" | "provider_configure" | "provider_action", fields: WireObject = {}) {
+  async workspaceRoots(id: SessionKey, selection?: string) {
+    if (!(this.workspaces instanceof WorkspaceAccess) || !this.engine.scope?.dataDir || this.engine.capabilities.has("codex_shared")) {
+      throw new WebError(403, "local_only", "工作区管理仅限本机直连独立 Codex。");
+    }
+    const live = this.#binding(id);
+    const scope = live.workspaceRoots ??= new SessionWorkspaceRoots();
+    const protectedPaths = [dirname(this.#directory), ...(this.hostGuard?.profileDir ? [this.hostGuard.profileDir] : [])];
+    return scope.inspect(live.cwd, this.workspaces, protectedPaths, (method, fields) => {
+      if (live !== this.#binding(id)) throw sessionChanged();
+      return this.provider(id, method, { directLocal: true, ...fields });
+    }, selection);
+  }
+
+  async provider(id: SessionKey, method: "provider_options" | "provider_configure" | "provider_action" | "get_workspace_roots" |
+    "set_workspace_roots" | "get_thread_tool" | "sample_thread", fields: WireObject = {}) {
     const row = this.#row(id);
     const live = this.#binding(id);
     const check = () => {
@@ -1563,12 +1589,26 @@ export class Sessions {
     };
     await this.#requireRowWorkspace(row);
     check();
-    const write = method !== "provider_options" && !(method === "provider_action" && ["resources", "plugin_read", "export_markdown"].includes(String(fields.action)));
+    if (method === "provider_action" && (fields.action === "import_inventory" || fields.action === "import_project")) {
+      const protectedDirs = [dirname(this.#directory), ...(this.hostGuard?.profileDir ? [this.hostGuard.profileDir] : [])];
+      if (protectedDirs.some(dir => dir === live.cwd || live.cwd.startsWith(dir + sep) || dir.startsWith(live.cwd + sep))) {
+        throw new WebError(403, "import_unsafe", "工作台数据目录或 Codex 配置目录不能用于项目导入。");
+      }
+    }
+    const write = method !== "get_workspace_roots" && method !== "get_thread_tool" && method !== "provider_options" &&
+      !(method === "provider_action" && providerInspection(fields.action));
+    if (write && live.workspaceRoots && this.workspaces instanceof WorkspaceAccess &&
+        (method === "sample_thread" || (method === "provider_action" && ["review", "goal", "queue_start"].includes(String(fields.action))) ||
+         (method === "provider_configure" && fields.sandbox !== "readOnly"))) {
+      await live.workspaceRoots.verify(this.workspaces);
+      check();
+    }
     if (write && (this.#extensionCommands.has(id) || this.#modelWrites.has(id))) throw extensionBusy();
-    if (write && (method === "provider_configure" || ["review", "plugin_toggle", "skill_toggle"].includes(String(fields.action)))) {
+    if (write && (method === "provider_configure" || method === "set_workspace_roots" || method === "sample_thread" ||
+        profileMutation(fields.action) || ["report", "review", "plugin_toggle"].includes(String(fields.action)))) {
       if (live.running || row.archived || this.#actionWrites.has(live)) throw extensionBusy();
     }
-    const pending = this.engine.requestExisting(method, { ...fields, sessionId: live.route }, 60_000);
+    const pending = this.engine.requestExisting(method, { ...fields, sessionId: live.route }, method === "sample_thread" ? 165_000 : 60_000);
     const writes = this.#actionWrites.get(live) ?? new Map<Promise<WireObject>, string>();
     if (write) {
       this.#actionWrites.set(live, writes);
@@ -1578,6 +1618,7 @@ export class Sessions {
       const result = await pending;
       await this.#requireRowWorkspace(row);
       check();
+      if (method === "provider_configure" && fields.sandbox === "readOnly") live.workspaceRoots?.clear();
       return result;
     } finally {
       writes.delete(pending);
@@ -1847,6 +1888,7 @@ export class Sessions {
     const host = this.engine.status;
     if (this.workspaces instanceof WorkspaceAccess && action.action !== "abort") {
       await this.#requireRowWorkspace(row);
+      if (["prompt", "command", "compact", "answer"].includes(action.action)) await binding?.workspaceRoots?.verify(this.workspaces);
     }
     const check = () => {
       if (this.#releasing.has(id)) throw releaseInProgress();

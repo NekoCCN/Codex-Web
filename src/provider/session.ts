@@ -1,12 +1,19 @@
+import { reportZip } from "./report.ts";
+import { expandTemplate } from "../plugin-template.ts";
+import type { PeerPlugins } from "../plugin-bridge.ts";
 import { isDeepStrictEqual } from "node:util";
+import { localEnvironment, nativeWorkspaceRoots, rootsChanged, validWorkspaceRoot } from "../workspace-roots.ts";
 import { array, pick, record, WebError, type WireObject } from "../protocol.ts";
 import { Catalog, levelName, modelRow, planOverride, settingsUpdate, settingsView, type Model, type PlanSource } from "./catalog.ts";
-import { providerControl, providerSettings, type ProviderControl, type ProviderOptions } from "./controls.ts";
+import { providerControl, providerSettings, type ProviderControl, type ProviderOptions, type ResourceChange } from "./controls.ts";
 import { makeDialog, type Dialog } from "./dialogs.ts";
 import { checkThread, readInstructions, rememberPlan, saveBinding, type Binding } from "./history.ts";
 import { Items } from "./items.ts";
 import { inputText, markdownConversation, projectPlan, str, title, userInput, usageView, type Timeline } from "./projection.ts";
 import { disabledIds, Resources } from "./resources.ts";
+import { RuntimeSettings } from "./runtime-settings.ts";
+import { ProjectImport } from "./project-import.ts";
+import { ThreadTools, threadToolRequest } from "./thread-tools.ts";
 import { busy, codexError, disconnected, invalidReply, type Rpc } from "./rpc.ts";
 
 type Question = Dialog & { nativeId: string | number; turnId: string };
@@ -27,9 +34,15 @@ export class Session {
   readonly #rpc: Rpc;
   readonly #catalog: Catalog;
   readonly #resources: Resources;
+  readonly #runtime: RuntimeSettings;
+  readonly #import: ProjectImport;
+  readonly #threadTools: ThreadTools;
   readonly #emit: (frame: WireObject) => void;
   readonly #binding: Binding;
   #settings: WireObject;
+  #settingsVersion = 0;
+  #addedRoots = false;
+  #rootsUnconfirmed = false;
   #settingsAck?: (ok: boolean) => void;
   #models: Model[] = [];
   #queue: WireObject[] = [];
@@ -52,16 +65,21 @@ export class Session {
 
   constructor(catalog: Catalog, onEvent: (frame: WireObject) => void,
     readonly path: string, readonly child: boolean, binding: Binding,
-    started: WireObject, timeline: Timeline, autoTitle: boolean, private planSource: PlanSource = "native") {
+    started: WireObject, timeline: Timeline, autoTitle: boolean, private planSource: PlanSource = "native",
+    private readonly plugins?: PeerPlugins) {
     this.#catalog = catalog;
     this.#rpc = catalog.rpc;
     this.#emit = frame => onEvent({ ...frame, sessionId: this.route });
     this.#binding = binding;
-    this.#resources = new Resources(catalog.rpc, binding.id, binding.cwd);
+    this.#resources = new Resources(catalog.rpc, binding.id, binding.cwd, catalog.skillProfile);
+    this.#runtime = new RuntimeSettings(catalog, binding.id, binding.cwd);
+    this.#import = new ProjectImport(catalog, binding.cwd);
+    this.#threadTools = new ThreadTools(catalog.rpc, binding.id);
     this.#name = title(record(started.thread).name);
     this.#autoTitle = autoTitle && !child && !timeline.entries.some(row => row.message?.role === "user");
     this.#settings = { ...pick(started, ["model", "modelProvider", "approvalPolicy", "sandbox", "serviceTier", "multiAgentMode", "collaborationMode", "disabledPluginIds",
       "runtimeWorkspaceRoots", "approvalsReviewer", "activePermissionProfile"]),
+      environments: record(started.thread).environments,
       effort: started.reasoningEffort };
     this.items = new Items(timeline, this.#emit);
     if (timeline.active) {
@@ -166,7 +184,7 @@ export class Session {
           const applied = name === "disabledPluginIds" ? Array.isArray(actual) && Array.isArray(value) &&
             actual.length === value.length && value.every(key => actual.includes(key)) :
             name === "collaborationMode" ? record(actual).mode === record(value).mode :
-            name === "sandboxPolicy" ? isDeepStrictEqual(actual, value) :
+            name === "sandboxPolicy" || name === "environments" ? isDeepStrictEqual(actual, value) :
               name === "serviceTier" ? this.#fast === (value === "priority") : value === actual;
           if (!applied) throw new WebError(409, "settings_unconfirmed", "Codex 未采用全部设置，请刷新后核对模型与受管策略。");
         }
@@ -176,6 +194,7 @@ export class Session {
   }
 
   #updateSettings(settings: WireObject) {
+    this.#settingsVersion++;
     const previous = this.#fast;
     this.#settings = { ...this.#settings, ...pick(settings, ["model", "modelProvider", "effort", "serviceTier", "collaborationMode",
       "sandboxPolicy", "approvalPolicy", "multiAgentMode", "personality", "summary", "disabledPluginIds",
@@ -184,6 +203,28 @@ export class Session {
     this.#settingsAck = undefined;
     this.#emit({ type: "model_changed", model: this.#model, thinkingLevel: this.#thinking, source: "session" });
     if (previous !== this.#fast) this.#emit({ type: "service_tier_changed", tier: this.#settings.serviceTier, fastMode: this.#fast });
+  }
+
+  async #workspaceRoots(input: WireObject, write: boolean) {
+    if (this.#rpc.socket || this.child || this.archived || input.directLocal !== true) throw badInput();
+    const snapshot = () => nativeWorkspaceRoots(this.cwd, this.#settings, this.route, this.#settingsVersion);
+    const before = snapshot();
+    if (!write) return { ...before, idle: this.idle };
+    if (!this.idle) throw busy();
+    const roots = input.roots;
+    if (before.sandbox !== "workspaceWrite" || input.expected !== before.revision || !Array.isArray(roots) ||
+        roots[0] !== this.cwd || roots.length > 17 || new Set(roots).size !== roots.length ||
+        roots.some(path => !validWorkspaceRoot(path))) throw rootsChanged();
+    // Changing the local environment makes Codex recalculate its own writable
+    // roots. Never manufacture a new sandbox policy to grant extra access.
+    this.#rootsUnconfirmed = true;
+    const result = await this.#configure({ environments: localEnvironment(this.cwd, roots) });
+    const after = snapshot();
+    if (!result.changed || after.sandbox !== before.sandbox || before.policy !== after.policy ||
+        !isDeepStrictEqual(after.roots, roots)) throw rootsChanged();
+    this.#addedRoots = roots.length > 1;
+    this.#rootsUnconfirmed = false;
+    return result;
   }
 
   #childPermissions() {
@@ -222,10 +263,11 @@ export class Session {
     const disabled = disabledIds(this.#settings);
     const [goal, queue, terminals, account, skills, plugins, hooks] = await Promise.all([
       optional(c.goal(this.id)), optional(this.refreshQueue()), optional(c.terminals(this.id)), optional(c.account()),
-      optional(c.skillOptions(this.cwd, disabled, directLocal && !this.child && !this.archived ? this.route : undefined)),
+      optional(c.skillOptions(this.cwd, disabled, directLocal && !this.child && !this.archived ? this.route : undefined, 0, this.plugins?.skills)),
       optional(c.plugins(this.cwd, disabled)), optional(c.hooks(this.id, this.cwd)),
     ]);
     return { ...settingsView(this.#settings), shared: this.shared, updatePlanSource: this.planSource,
+      ...(directLocal && !this.child && !this.archived && !this.shared && c.skillProfile && { manageResources: true }),
       memoryMode: this.#binding.memoryMode, goal, terminals,
       queue: queue?.map(row => ({ id: str(row.id), text: queueText(row) })), ...account, diff: this.#diff,
       ...skills, plugins, hooks };
@@ -393,11 +435,18 @@ export class Session {
       if (type === "prompt" ? this.running : !turnId || (fields.expectedTurnId && fields.expectedTurnId !== turnId)) {
         throw type === "prompt" ? busy() : staleTurn();
       }
-      const message = str(fields.message);
+      let message = str(fields.message);
+      const invocation = this.plugins && /^\/([\w-]+)(?:\s+([\s\S]*))?$/u.exec(message);
+      const template = invocation && this.plugins?.prompts.get(invocation[1]);
+      if (template) {
+        try { message = expandTemplate(template, invocation[2] ?? ""); }
+        catch { throw badInput(); }
+      }
       const input = userInput(message, fields.images);
       if (!input.length) throw badInput();
       const skill = /^\$([\w-]{1,64}(?::[\w-]{1,64})?)(?:\s|$)/u.exec(message)?.[1];
-      if (skill) {
+      // Codex resolves selected capability roots by $name. A local-file skill item suppresses that lookup.
+      if (skill && !template && !this.plugins?.skills.some(row => row.name === skill)) {
         const info = (await this.#catalog.skills(this.cwd, disabledIds(this.#settings))).find(row => row.name === skill && row.enabled);
         if (info) input.push({ type: "skill", name: info.name, path: info.path });
       }
@@ -484,7 +533,9 @@ export class Session {
     return { success: turn.status === "completed", aborted: turn.status === "interrupted" };
   }
 
-  async #control(input: Exclude<ProviderControl, { action: "resources" | "plugin_read" | "plugin_toggle" | "skill_toggle" | "export_markdown" }>): Promise<WireObject> {
+  async #control(input: Exclude<ProviderControl, ResourceChange | { action: "resources" | "plugin_read" | "plugin_toggle" | "skill_toggle" |
+    "mcp_login_status" | "provider_review" | "provider_default" | "experimental_toggle" | "import_inventory" |
+    "import_project" | "export_markdown" | "report" }>): Promise<WireObject> {
     const threadId = this.id;
     switch (input.action) {
       case "goal": {
@@ -525,11 +576,6 @@ export class Session {
         if (result.terminated !== true) throw staleTurn();
         break;
       }
-      case "mcp_reload":
-        await this.#rpc.request("config/mcpServer/reload");
-        this.#catalog.refresh();
-        this.#emit({ type: "loaded_surfaces_changed" });
-        break;
       default: {
         const rows = await this.refreshQueue();
         if (input.action === "queue_reorder") {
@@ -596,6 +642,10 @@ export class Session {
 
   async request(type: string, fields: WireObject, timeout: number): Promise<WireObject> {
     if (this.closing) throw busy();
+    if (this.#rootsUnconfirmed && (["prompt", "steer", "follow_up", "compact", "get_child_permissions"].includes(type) ||
+        (type === "provider_action" && ["review", "goal", "queue_start"].includes(str(fields.action))))) {
+      throw rootsChanged();
+    }
     const { sessionId: _, ...input } = fields;
     if (this.archived && !["get_state", "get_messages", "set_session_archived", "get_entries", "get_session_stats",
       "get_commands", "get_available_models", "get_available_thinking_levels", "provider_options", "provider_mode"].includes(type)) throw busy();
@@ -612,7 +662,11 @@ export class Session {
         return { ...this.timeline.stats(), contextUsage: this.#usage?.contextUsage,
           tokens: this.#usage && { ...this.#usage.usageTotals, total: this.#totalTokens } };
       case "read_project_file": return readInstructions(this.cwd, fields.path);
-      case "get_commands": return { commands: await this.#catalog.commands(this.cwd, disabledIds(this.#settings)) };
+      case "get_commands": return { commands: [
+        ...this.plugins?.skills.map(row => ({ source: "skill", name: "skill:" + row.name, description: row.description })) ?? [],
+        ...Array.from(this.plugins?.prompts.keys() ?? [], name => ({ source: "prompt", name, description: "Pi" })),
+        ...await this.#catalog.commands(this.cwd, disabledIds(this.#settings)),
+      ] };
       case "get_loaded_surfaces": {
         const [extensions, mcpServers] = await Promise.all([optional(this.#catalog.plugins(this.cwd, disabledIds(this.#settings))), optional(this.#catalog.mcp(this.id))]);
         return { extensions, mcpServers };
@@ -679,10 +733,37 @@ export class Session {
       }
       case "get_child_permissions": return this.#childPermissions();
       case "inherit_permissions": return this.#inheritPermissions(record(input.permissions));
+      case "get_workspace_roots": return this.#workspaceRoots(input, false);
+      case "set_workspace_roots": return this.#workspaceRoots(input, true);
+      case "get_thread_tool":
+      case "sample_thread": {
+        const { directLocal, ...body } = input;
+        const parsed = threadToolRequest.safeParse(body);
+        if (!parsed.success || this.#rpc.socket || this.child || directLocal !== true) throw badInput();
+        const action = parsed.data;
+        if ((action.action === "sample") !== (type === "sample_thread")) throw badInput();
+        if ((action.action === "prepare" || action.action === "sample") && (!this.idle || this.#rootsUnconfirmed)) throw busy();
+        if (action.action === "sample") {
+          return this.#modify(() => this.#threadTools.sample(action.ticket, action.prompt, this.#settingsVersion));
+        }
+        return this.#threadTools.inspect(action, this.#settingsVersion);
+      }
       case "provider_options": return this.#options(input.directLocal === true);
       case "provider_configure": {
         const parsed = providerSettings.safeParse(input);
         if (!parsed.success) throw badInput();
+        if (parsed.data.sandbox === "readOnly" && (this.#addedRoots || this.#rootsUnconfirmed)) {
+          this.#rootsUnconfirmed = true;
+          const result = await this.#configure({ ...settingsUpdate(parsed.data, this.#settings),
+            environments: localEnvironment(this.cwd, [this.cwd]) });
+          this.#addedRoots = this.#rootsUnconfirmed = false;
+          return result;
+        }
+        if (this.#addedRoots && parsed.data.sandbox === "workspaceWrite") {
+          // Reapplying the same sandbox must not detach the active local roots.
+          const { sandbox: _, ...rest } = parsed.data;
+          return this.#configure(settingsUpdate(rest, this.#settings));
+        }
         return this.#configure(settingsUpdate(parsed.data, this.#settings));
       }
       case "provider_mode": {
@@ -698,7 +779,16 @@ export class Session {
         const parsed = providerControl.safeParse(body);
         if (!parsed.success) throw badInput();
         const action = parsed.data;
-        const local = directLocal === true && !this.#rpc.socket && !this.child;
+        const local = directLocal === true && !this.#rpc.socket && !this.child && !this.archived;
+        if (action.action === "report") {
+          if (!local) throw new WebError(403, "local_only", "反馈包仅限本机直连。");
+          if (!this.idle) throw busy();
+          return this.#modify(() => reportZip(async path => {
+            const reply = await this.#rpc.request("feedback/save", { threadId: this.id, savePath: path,
+              classification: "bug", reason: action.reason || undefined, includeLogs: action.includeDetails }, 45_000);
+            return reply.savedPath === path && reply.threadId === this.id;
+          }));
+        }
         if (action.action === "export_markdown") {
           if (!this.idle) throw busy();
           if (this.timeline.truncated) throw new WebError(409, "incomplete_export", "历史不完整，未导出。");
@@ -706,13 +796,35 @@ export class Session {
         }
         if (action.action === "resources") {
           if (action.kind === "skills") return this.#catalog.skillOptions(this.cwd, disabledIds(this.#settings),
-            local ? this.route : undefined, action.offset);
-          if (action.kind === "layers" || action.kind === "providers" || action.kind === "profiles" || action.kind === "experimental") {
-            return this.#catalog.configuration(action.kind, this.id, this.cwd, str(this.#settings.modelProvider));
-          }
-          return this.#resources.list(action.kind, local ? disabledIds(this.#settings) : undefined);
+            local ? this.route : undefined, action.offset, this.plugins?.skills);
+          if (action.kind === "layers" || action.kind === "profiles") return this.#catalog.configuration(action.kind, this.cwd);
+          if (action.kind === "providers") return this.#runtime.providers(str(this.#settings.modelProvider), local);
+          if (action.kind === "experimental") return this.#runtime.experimental(local);
+          if (action.kind === "hooks") return this.#catalog.diagnostics.hooks(this.id, this.cwd);
+          if (action.kind === "warnings") return this.#catalog.diagnostics.warnings(this.id, local);
+          return this.#resources.list(action.kind, local ? disabledIds(this.#settings) : undefined, action.offset, local);
         }
-        if (action.action === "plugin_read") return this.#resources.read(action.id);
+        if (action.action === "plugin_read") return this.#resources.read(action.id, action.marketplace, local);
+        if (action.action === "import_inventory" || action.action === "import_project") {
+          if (!local || !this.#catalog.skillProfile) throw new WebError(403, "local_only", "项目导入仅限本机直连独立 Codex。");
+          if (action.action === "import_inventory") return this.#import.inventory(action.source);
+          if (!this.idle) throw busy();
+          return this.#modify(() => this.#import.apply(action.source, action.id));
+        }
+        if (action.action === "provider_review" || action.action === "provider_default" || action.action === "experimental_toggle") {
+          if (!local || !this.#catalog.skillProfile) throw new WebError(403, "local_only", "配置管理仅限本机直连独立 Codex。");
+          if (action.action === "provider_review") return this.#runtime.review(action.id);
+          if (!this.idle) throw busy();
+          return this.#modify(() => action.action === "provider_default" ? this.#runtime.setDefault(action.id, action.revision)
+            : this.#runtime.toggle(action.id, action.enabled));
+        }
+        if (action.action === "plugin_manage" || action.action === "mcp_toggle" || action.action === "mcp_reload" ||
+            action.action === "mcp_login" || action.action === "mcp_login_status") {
+          if (!local || !this.#catalog.skillProfile) throw new WebError(403, "local_only", "插件和 MCP 管理仅限本机直连独立 Codex。");
+          if (action.action === "mcp_login_status") return this.#catalog.mcpLogin.status(this.id, action.attempt);
+          if (!this.idle) throw busy();
+          return this.#modify(() => this.#resources.change(action, this.#catalog.mcpLogin));
+        }
         if (action.action === "skill_toggle") {
           if (!local) throw new WebError(403, "local_only", "技能切换仅限本机直连的独立 Codex。");
           if (!this.idle) throw busy();
@@ -762,6 +874,6 @@ export class Session {
     for (const waiter of this.#waiters) waiter.reject(disconnected());
     this.#waiters.clear();
     this.#dialogs.clear();
-    return this.#saving;
+    return this.#saving.finally(() => this.plugins?.close());
   }
 }

@@ -1,5 +1,9 @@
 /** Only a deliberately selected Web control may perform a native operation. */
 export const panelCommands = [
+  ["feedback", "report", "生成本地反馈包", "Save a local feedback archive"],
+  ["debug", "report", "诊断信息", "Local diagnostics"],
+  ["quit", "closeTab", "关闭会话并保留历史", "Close session and keep history"],
+  ["exit", "closeTab", "关闭会话并保留历史", "Close session and keep history"],
   ["pwd", "cwd", "当前工作目录", "Working directory"],
   ["clear", "fresh", "新建空白会话并保留历史", "Start a fresh session and keep history"],
   ["presets", "library", "提示词库", "Prompt library"],
@@ -10,11 +14,20 @@ export const panelCommands = [
   ["profiles", "profiles", "权限配置列表", "Permission profiles"],
   ["experimental", "experimental", "实验功能状态", "Experimental feature status"],
   ["theme", "appearance", "网页外观与语言", "Web appearance and language"],
+  ["title", "title", "浏览器标签页标题", "Browser tab title"],
+  ["statusline", "statusline", "状态栏显示项目", "Status bar items"],
   ["keybindings", "shortcuts", "网页快捷键", "Web keyboard shortcuts"],
+  ["raw", "raw", "查看 Markdown 原文", "View raw Markdown"],
+  ["multi-agents", "subagents", "切换子代理", "Switch subagents"],
   ["export", "export", "导出 Markdown 对话", "Export Markdown conversation"],
   ["usage", "profile", "账号与用量", "Account usage"],
   ["plan", "mode", "切换规划模式", "Plan mode selector"],
-  ["memories", "preferences", "会话记忆", "Thread memory"],
+  ["memories", "memories", "会话记忆", "Thread memory"],
+  ["btw", "sample", "临时提问", "Ask a side question"],
+  ["side", "sample", "临时提问", "Ask a side question"],
+  ["remote", "remote", "远程控制状态", "Remote control status"],
+  ["rc", "remote", "远程控制状态", "Remote control status"],
+  ["voice", "voice", "实时语音名录", "Realtime voice catalog"],
   ["config", "preferences", "会话偏好", "Thread preferences"],
   ["personality", "preferences", "回复风格", "Personality"],
   ["subagents", "subagents", "子代理列表", "Subagent list"],
@@ -37,7 +50,15 @@ export const panelCommands = [
   ["ps", "terminals", "后台终端", "Background terminals"],
   ["mcp", "mcp", "MCP 服务", "MCP servers"],
   ["apps", "apps", "已连接的应用", "Connected apps"],
+  ["worktree", "worktrees", "Git 工作树与工作目录", "Git worktrees and working directory"],
+  ["cd", "worktrees", "在指定目录新建会话", "Start a session in another directory"],
+  ["add-dir", "workspaceRoots", "会话工作区与附加目录", "Session workspaces and extra folders"],
+  ["marketplace", "marketplace", "插件市场", "Plugin marketplace"],
+  ["pi-plugins", "peerPlugins", "使用 Pi 插件资源", "Use Pi plugin resources"],
+  ["plugin-bridge", "peerPlugins", "跨平台插件", "Cross-platform plugins"],
   ["plugins", "plugins", "插件", "Plugins"],
+  ["warnings", "warnings", "原生警告", "Native warnings"],
+  ["import", "import", "导入项目资源", "Import project resources"],
   ["hooks", "hooks", "钩子", "Hooks"],
   ["login", "profile", "登录方式", "Sign-in options"],
   ["logout", "profile", "退出登录确认", "Sign-out options"],
@@ -45,8 +66,8 @@ export const panelCommands = [
 export type PanelCommand = typeof panelCommands[number][0];
 
 export const terminalCommandGroups = {
-  settings: ["worktree", "import"],
-  terminal: ["delete", "quit", "exit", "feedback", "debug", "statusline", "title", "add-dir", "ide", "remote", "resume-remote"],
+  settings: [],
+  terminal: ["delete", "ide", "resume-remote"],
 } as const;
 export const terminalOnlyCommands = Object.values(terminalCommandGroups).flat();
 

@@ -50,6 +50,12 @@
 - 共享期间账号管理只读。归档前先让各端关闭该线程，再从历史列表操作。已载入的线程不能在网页归档。
 - `send_file`、`send_link` 与 `render_genui` 由原生线程创建时注册。网页只处理由本次网页连接提交的回合，不重放已交给其他客户端的工具调用。终端创建的历史线程可能没有这些工具。
 
+## 归档与恢复
+
+用 `/archive` 打开当前会话的归档选项。也可以从侧栏打开「会话总览」，选择已关闭的会话并确认归档。恢复时切换到「已归档」，勾选会话，点「恢复」并确认。Codex 会尝试一并[归档](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/thread_processor.rs#L2028-L2106)和[恢复](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/thread_processor.rs#L2410-L2435)原生派生的子会话。
+
+**永久删除 `/delete` 仅限本机终端。** 在网页的命令列表搜索 `/delete`，可以查看原因并打开「会话总览」。直接输入该命令不会发送给模型或更改历史。Codex 0.180.0 的 [`thread/delete`](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/thread_delete.rs#L31-L110) 会递归删除所有派生子会话，即使不选择保存的侧聊也如此。接口不能要求「仅当没有子会话时才删除」。[列表查询](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/state/src/runtime/threads.rs#L1326-L1362)还可能遗漏索引不完整的子会话，预先检查无法保证只删除一条记录。
+
 ## 原生待办
 
 在独立模式下从网页新建会话，默认向 Codex 提供 `update_plan` 工具。模型调用后，网页通过 `turn/plan/updated` 显示进行中、已完成和待处理的事项，并在会话绑定中保留最近八次更新。模型自行决定是否调用。切换到计划模式不会自动创建清单。
@@ -73,13 +79,36 @@ enabled = true
 - 使用托管的 ChatGPT 登录时，可以通过「刷新工作区」获取可选工作区。切换前需完成或中止现有回合、审批和队列，选择目标，再单独确认。切换会让原生服务关闭已加载会话，也会影响共用同一配置的本机 CLI。需要 SSO 时请在发起切换的页面完成或取消授权。
 - [Codex CLI 0.180.0 的工作区实现](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/account_processor/workspace_switching.rs) 仅支持当前登录下的工作区切换。只有服务明确提供跨账号切换能力时，网页才会显示相应选项。账号归属和切换结果仍由原生服务核验。停用和政府专用工作区不进入网页选择列表。
 
+## 导入项目资源
+
+用 `/import` 打开「导入项目资源」。点「检查 Claude Code」或「检查 Cursor」后，工作台只向 [原生检测接口](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/external_agent_migration/processor.rs#L126-L174) 请求当前会话目录的资源，不请求用户主目录、会话或记忆迁移。检查和导入都要求本机直连前台独立工作台。Codex 会[向上查找 Git 根](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/external-agent-migration/src/scope.rs#L22-L73)，请从项目根目录打开会话。网页不会扩大授权范围去导入上级项目。
+
+| 项目来源 | 导入后的项目文件 |
+| --- | --- |
+| `CLAUDE.md`、`.claude/CLAUDE.md` 或 `.cursorrules` | `AGENTS.md` |
+| `.claude/skills/` 或 `.cursor/skills/` 中的纯文档技能 | `.agents/skills/<名称>/` |
+| `.claude/commands/` 或 `.cursor/commands/` 中可迁移的纯文本命令 | `.agents/skills/source-command-<名称>/SKILL.md` |
+| `.claude/agents/` 或 `.cursor/agents/` 中无权限覆盖的子代理 | `.codex/agents/<名称>.toml` |
+
+**先核对清单中的每个源文件和目标文件，再确认导入整类。** Codex 0.180.0 的[原生迁移逻辑](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/external-agent-migration/src/service.rs#L660-L827)会遍历该类别的完整来源目录。实测即使只选择单条技能或子代理，原生接口也会迁移该目录的其他条目。因此网页仅在核对过的版本和完整分类清单上开放写入。
+
+- 来源文本可能影响后续模型行为。请先检查并信任原文件。网页展示相对路径、条目数、文件数和大小，不展示文件正文。项目配置、MCP、钩子等仅提示类别，不提供导入。附带脚本、权限修改、敏感路径、链接或不可核实元数据的分类会整类跳过。
+- 已有同名目标时整类跳过，包括空的 `AGENTS.md`。确认时重新检查来源、内容摘要、目录及目标。迁移期间请勿并发编辑。原生导入逐文件写入，失败时可能已有部分文件落盘。结果不确定时先检查项目和记录，勿重复提交。
+- 原生服务会[记录迁移历史并发送完成通知](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/external_agent_migration/processor.rs#L210-L265)。工作台会核对操作编号、分类、项目和目标文件。再次检查任一来源可查看本项目最近的成功与失败数量。新说明和子代理可能需要新建会话才能生效。
+
 ## MCP、插件和应用
 
-在「工作区 → 配置、技能与扩展」展开对应列表。MCP 明细显示服务和认证状态、工具说明、资源名称及模板。网页不展示端点、资源 URI、输入模式中的默认值、授权参数或启动配置。插件详情提供版本、描述、技能、钩子、关联应用和 MCP 服务。较大清单会标记截断。
+用 `/plugins`、`/marketplace`、`/mcp` 或 `/apps` 打开「工作区 → 配置、技能与扩展」中的对应列表。应用显示安装、启用和访问状态。插件市场按当前工作目录读取 [Codex 已发现的本地目录和缓存](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/plugins.rs#L563-L645)，不请求远程刷新。可搜索已加载的条目并加载后续页面。「查看详情」列出说明、来源、可用性、技能、钩子、应用、MCP 服务和计划任务名称。
 
-仅在本机直连独立服务、插件已安装且全局允许、原生线程报告 `disabledPluginIds` 时提供当前会话的开关。网页只修改这个线程的禁用列表，并等待原生服务确认。不会安装、卸载插件或修改全局配置。关联应用被多个插件共用时，停用其中一个插件后，应用仍可能由其他插件提供。详见 [Codex App Server 的插件协议](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md#thread-plugin-settings)。
+**插件有两种作用范围。** 「本会话停用」只改 [原生线程的禁用列表](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md#thread-plugin-settings)。停用后该插件的技能从本会话命令列表移除，已加载的工具和共用的应用仍可能可用。此开关不能用于权限隔离。
 
-停用插件后，所属技能会从当前会话的命令列表移除。这个开关不能用于权限隔离。
+插件详情里的「安装插件」「卸载插件」和「在配置中启用／停用」会影响共用 Codex 用户配置的会话和终端。仅允许核实过的本地市场、包目录和安装缓存。Git、npm、远程共享包、受管包、存在路径别名或来源冲突的条目请在本机 Codex 中管理。[安装或启用插件](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/plugins.rs#L1554-L1668)可能执行第三方代码、连接网络或触发授权。仅安装信任且检查过的包。[卸载](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core-plugins/src/manager.rs#L2839-L2870)会删除本地缓存和该插件的设置，不会撤销已授予的外部权限。
+
+**MCP 配置和当前连接状态分别显示。** 服务详情包括认证状态、工具说明、资源名称和模板。只有能与基础用户配置唯一匹配的服务可在配置中启停。本机核对 HTTP 服务时显示协议、主机和端口，列表隐藏启动命令、完整端点、资源 URI 和输入默认值。「重新加载 MCP」可能启动已配置的程序或连接网络服务，需单独确认。
+
+对支持的 HTTP 服务点「登录 MCP」，确认服务地址，再点「打开授权页面」。仅发起请求的页面取得链接。网页仅接受与所选服务同源、带 PKCE 和本机回调的 [Codex 原生授权流程](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/mcp_processor.rs#L160-L408)。凭据由本机 Codex 保存。关闭页面隐藏链接，原生请求仍可等待至 3 分钟超时。自定义回调、跨域身份提供商及企业登录请在本机 CLI 处理。
+
+安装、卸载、修改插件或 MCP 用户配置、开始 MCP 授权，都要求本机直连前台独立工作台。后台托管服务在本机直连时仍可使用原有的会话插件开关和 MCP 重新加载。代理和共享连接仅可查看相应清单。确认前请结束其他回合、审批和队列。独立运行的 CLI 可能同时改写配置，原生安装与卸载接口不支持版本条件。工作台会在操作前后核对状态，若未确认请先刷新检查，再决定是否重试。已加载的会话可能需要重新打开。
 
 ## 技能
 
@@ -95,6 +124,19 @@ enabled = true
 ## 配置来源
 
 用 `/debug-config` 读取当前目录的[配置层](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/config_manager_service.rs#L188-L198)。列表按优先级从高到低展示，列出每层包含的常用设置名称。启用的配置层也可能被更高层覆盖。浏览器不接收配置原文、文件名和停用原因。会话的实时审批和沙箱设置请查看 `/permissions`。
+
+### 原生警告和钩子
+
+- `/warnings` 收集本次 Codex 服务启动后收到的[原生警告](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server-protocol/schema/typescript/ServerNotification.ts)。按时间倒序区分服务与本会话，涵盖配置、弃用、权限及安全审查通知。点「刷新」查看最新记录。本机直连时还可查看常驻内存、当前请求和已加载线程数。浏览器仅展示经过筛选的简短摘要，隐藏明细、路径和授权信息。
+- `/hooks` 对照[已加载线程与当前目录的钩子](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/catalog_processor.rs#L676-L738)。可查看事件、执行方式、来源、超时、顺序、信任状态、警告和错误数量。启用状态与信任状态独立。最近执行记录显示结果和耗时，隐藏命令、匹配表达式、输出和路径。信任决定由本机 Codex 处理。
+- 服务在内存保留最近 512 条警告和钩子完成事件。每次最多显示 100 条相关警告和 24 条本会话钩子完成事件。服务重启即清空。共享模式省略服务级警告，其他线程的记录不会出现在当前会话中。
+
+### 运行时功能和模型提供商
+
+- `/experimental` 可按名称、说明、阶段或状态搜索 [Codex 报告的功能](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/catalog_processor.rs#L376-L477)。[运行时接口](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/config_processor.rs#L326-L402)只支持部分功能。网页仅提供已核实且无显式配置覆盖的 `mentions_v2` 和 `tool_suggest` 开关。确认后影响当前 Codex 进程的所有会话，不写用户配置，重启后恢复。涉及认证、网络、远程控制、进程启动或数据迁移的功能只供查看。
+- `/providers` 区分当前会话与默认提供商。图像生成和网页搜索是[默认提供商报告的能力](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/config_processor.rs#L251-L262)，实际可用性还取决于模型、凭据与策略。列表隐藏完整端点、认证变量、凭据路径和项目标识。
+- 「设为新会话默认项」调用 [`modelProvider/default/set`](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/config_processor.rs#L232-L249)，修改 Codex 用户配置。仅支持在两项已配置、来源唯一且能核实身份的自定义网关之间切换。网关须使用 HTTPS 或本机回环 HTTP，直接使用 Responses API，通过环境变量认证或无认证。自定义请求头、脚本认证和受管提供商请在本机 CLI 中管理。切换前核对弹窗中的目标主机、端口与认证方式。新会话会向选定网关发送提示词、工具内容和已配置的认证信息，可能产生费用。已加载会话沿用原提供商。
+- 两类操作均需本机直连前台独立工作台，并在所有已接入会话空闲时单独确认。网页会重新核对配置与目标，再读取原生结果。请避免同时在其他 CLI 修改设置。
 
 ## 工作区更改
 

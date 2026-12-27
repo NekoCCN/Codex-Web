@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { isAbsolute } from "node:path";
+import { delimiter, isAbsolute } from "node:path";
 import { z } from "zod";
 import { WebError } from "./protocol.ts";
 import { downloadWorkspaceFile, resolveDownloadPath } from "./workspace-download.ts";
@@ -11,19 +11,26 @@ export const diffQuery = z.strictObject({ path: z.string().min(1).max(4096).refi
 const unavailable = () => new WebError(409, "git_unavailable", "无法读取此目录的 Git 更改。");
 const tooLarge = () => new WebError(413, "git_too_large", "更改过大，请在本机 Git 查看。");
 
-export async function workspaceDiff(cwd: string, path: string | undefined, signal: AbortSignal) {
+export function workspaceGit(cwd: string, signal: AbortSignal, timeout = 5000) {
   const { PATH, HOME, SystemRoot, USERPROFILE } = process.env;
-  const env = { PATH, HOME, SystemRoot, USERPROFILE, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0",
-    GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", GIT_NO_LAZY_FETCH: "1" };
-  const git = (...args: string[]) => new Promise<string>((resolve, reject) => {
+  const env = { PATH: PATH?.split(delimiter).filter(isAbsolute).join(delimiter) || "/usr/bin:/bin",
+    HOME, SystemRoot, USERPROFILE, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", GIT_NO_LAZY_FETCH: "1",
+    GIT_ALLOW_PROTOCOL: "", GIT_NO_REPLACE_OBJECTS: "1" };
+  return (...args: string[]) => new Promise<string>((resolve, reject) => {
     const proc = execFile("git", ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false",
-      "-c", "core.hooksPath=/dev/null", ...args], { cwd, env, signal, windowsHide: true, timeout: 5000, maxBuffer: limit },
+      "-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false", "-c", "maintenance.auto=false",
+      "-c", "gc.auto=0", ...args], { cwd, env, signal, windowsHide: true, timeout, maxBuffer: limit },
     (error, stdout) => {
       if (!error) resolve(stdout);
       else reject(error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? tooLarge() : unavailable());
     });
     proc.stdin?.end();
   });
+}
+
+export async function workspaceDiff(cwd: string, path: string | undefined, signal: AbortSignal) {
+  const git = workspaceGit(cwd, signal);
   // Even a status read can launch repository-defined clean filters.
   const config = await git("config", "--null", "--name-only", "--list");
   if (config.split("\0").some(key => /^(?:filter\..*\.(?:clean|process)|core\.worktree)$/iu.test(key))) {

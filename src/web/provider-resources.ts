@@ -1,5 +1,6 @@
 import { button, el, errorText, field, fold, list, notice, num, object, str, type Wire } from "./dom.ts";
 import { section, type PanelActions } from "./provider-panel.ts";
+import { feature, hooks, provider, warnings } from "./provider-diagnostics.ts";
 import { tr } from "./locale.ts";
 
 const note = (text: string) => el("p", "small muted break", text);
@@ -10,9 +11,25 @@ const labels = new Map([
   ["failed", tr("连接失败", "Failed")], ["cancelled", tr("已取消", "Canceled")],
   ["disabled", tr("已停用", "Disabled")], ["notLoggedIn", tr("未登录", "Signed out")],
   ["bearerToken", tr("令牌认证", "Bearer token")], ["oAuth", "OAuth"],
+  ["unsupported", tr("不支持登录", "Login unsupported")],
+  ["home", tr("用户市场", "User marketplace")], ["project", tr("项目市场", "Project marketplace")],
+  ["profile", tr("配置市场", "Profile marketplace")], ["local", tr("本地包", "Local package")],
+  ["git", "Git"], ["npm", "npm"], ["remote", tr("远程包", "Remote package")],
+  ["DISABLED_BY_ADMIN", tr("管理员已停用", "Disabled by administrator")],
+  ["disabled_by_admin", tr("管理员已停用", "Disabled by administrator")],
+  ["plan_not_eligible", tr("当前方案不支持", "Ineligible plan")],
+  ["required_app_unavailable", tr("依赖应用不可用", "Required app unavailable")],
+  ["NOT_AVAILABLE", tr("不可安装", "Installation unavailable")],
+  ["INSTALLED_BY_DEFAULT", tr("默认安装", "Installed by default")],
+  ["ON_INSTALL", tr("安装时授权", "Authorization during installation")],
+  ["ON_USE", tr("使用时授权", "Authorization on use")],
 ]);
+const profileWarning = tr("写入 Codex 用户配置，影响共用该配置的所有会话和终端。已加载的会话可能需要重开。",
+  "Updates the Codex profile for all sessions and terminals using it. Loaded sessions may need to be reopened.");
+const enableLabel = (enabled: boolean) => enabled ? tr("在配置中启用", "Enable in profile") : tr("在配置中停用", "Disable in profile");
 
 const skillSources = new Map([
+  ["peer", tr("Pi · 本次会话", "Pi · This session")],
   ["user", tr("用户", "User")], ["repo", tr("项目", "Project")], ["system", tr("内置", "Built-in")],
   ["admin", tr("管理员", "Admin")], ["plugin", tr("插件", "Plugin")],
 ]);
@@ -85,10 +102,71 @@ export function skillGroup({ skills, skillCount }: Wire, actions: PanelActions) 
   return section("skills", title, field(more.hidden ? tr("搜索技能", "Search skills") : tr("搜索已加载的技能", "Search loaded skills"), search), feedback, items, more);
 }
 
-function server(item: Wire) {
+function oauth(item: Wire, actions: PanelActions) {
+  const area = el("div", "stack stack--tight");
+  const feedback = note("");
+  feedback.setAttribute("role", "status");
+  const start = button(tr("登录 MCP", "Sign in to MCP"), () => void login(), "small");
+  const live = () => area.isConnected && !area.closest('details:not([open]),dialog:not([open]),[hidden]');
+  async function login() {
+    const origin = str(item.origin);
+    if (!confirm(tr("开始 MCP 授权？", "Start MCP authorization?") + "\n" + item.name + " · " + origin + "\n" +
+      tr("Codex 将连接此服务并请求权限。授权成功后，凭据由本机 Codex 保存，同一用户配置下的会话可使用。只授权你信任的服务。",
+        "Codex will contact this service and request permissions. Local Codex stores successful credentials for sessions using this profile. Only authorize trusted services."))) return;
+    start.disabled = true;
+    notice(feedback, tr("正在请求授权…", "Requesting authorization…"));
+    let link: HTMLAnchorElement | undefined;
+    try {
+      const result = await actions.inspect({ action: "mcp_login", id: item.id, confirmProfile: true });
+      const url = new URL(str(result.authorizationUrl));
+      if (url.origin !== origin || !["http:", "https:"].includes(url.protocol) || !str(result.attempt)) throw new Error(tr("授权地址无效。", "Invalid authorization URL."));
+      if (!live()) return;
+      link = el("a", "break", tr("打开授权页面", "Open authorization page"));
+      link.href = url.href;
+      link.rel = "noopener noreferrer";
+      link.target = "_blank";
+      area.append(link);
+      notice(feedback, tr("请在本机浏览器中授权。3 分钟内有效，关闭面板只会隐藏链接。", "Authorize in a browser on this machine within 3 minutes. Closing the panel only hides the link."));
+      while (live() && Date.now() < Number(result.expiresAt)) {
+        await new Promise(resolve => setTimeout(resolve, 1250));
+        if (!live()) break;
+        const { status } = await actions.inspect({ action: "mcp_login_status", attempt: result.attempt });
+        if (status === "pending") continue;
+        if (status === "success") {
+          notice(feedback, tr("已授权，请刷新服务列表。", "Authorized. Refresh the server list."));
+          start.remove();
+        } else notice(feedback, tr("未完成授权，请刷新后重试。", "Authorization incomplete. Refresh and retry."));
+        return;
+      }
+      notice(feedback, tr("链接已隐藏，请刷新核对登录状态。", "Link hidden. Refresh to check the sign-in status."));
+    } catch (error) { notice(feedback, errorText(error)); }
+    finally {
+      link?.removeAttribute("href");
+      link?.remove();
+      start.disabled = false;
+    }
+  }
+  area.append(start, feedback);
+  return area;
+}
+
+function server(item: Wire, actions: PanelActions) {
   const panel = el("section", "subpanel stack stack--tight");
   panel.append(el("h4", "break", str(item.name)), note([labels.get(str(item.status)) || tr("状态未知", "Unknown status"),
     labels.get(str(item.authStatus))].filter(Boolean).join(" · ")));
+  if (str(item.id) && typeof item.enabled === "boolean") {
+    const description = str(item.origin) || tr("本地进程 · stdio", "Local process · stdio");
+    const label = enableLabel(!item.enabled);
+    const warning = item.enabled ? tr("已启动的程序可能继续运行。", "Already running programs may remain active.")
+      : tr("Codex 可能启动已配置的本地程序或连接网络服务。请先核对启动配置。", "Codex may start configured programs or contact network services. Check the launch settings first.");
+    panel.append(note(description), note(item.enabled ? tr("配置已启用", "Enabled in profile") : tr("配置已停用", "Disabled in profile")),
+      button(label, () => {
+        if (confirm(label + " · " + item.name + "?\n" + description + "\n" + profileWarning + "\n" + warning)) {
+          actions.run("mcp_toggle", { id: item.id, enabled: !item.enabled, confirmProfile: true });
+        }
+      }, "small"));
+    if (item.canLogin) panel.append(oauth(item, actions));
+  }
   for (const [key, label] of [["tools", tr("工具", "Tools")], ["resources", tr("资源", "Resources")]]) {
     const rows = list(item[key]).map(object);
     const body = el("div", "stack stack--tight");
@@ -105,24 +183,48 @@ function server(item: Wire) {
   return panel;
 }
 
-function plugin(row: Wire, actions: PanelActions) {
+function plugin(row: Wire, actions: PanelActions, marketplace: boolean) {
   const panel = el("section", "subpanel stack stack--tight");
   const heading = el("h4", "break", [str(row.name), str(row.version)].filter(Boolean).join(" · "));
+  const origin = [str(row.market), labels.get(str(row.location)), labels.get(str(row.source))].filter(Boolean).join(" · ");
   const details = el("div", "stack stack--tight");
   const load = button(tr("查看详情", "Details"), () => void read(), "button--quiet small");
+  function manage(operation: string, label: string, revision: string) {
+    const warning = operation === "uninstall" ? tr("将删除本地插件缓存和该插件的用户设置，无法撤销。已授予的外部权限不会撤销。",
+      "Deletes the local plugin cache and its profile settings. This cannot be undone. External authorizations remain active.")
+      : operation === "disable" ? tr("已加载的工具可能继续运行。", "Already loaded tools may remain active.")
+      : tr("仅继续你信任的本地插件。安装或启用可能启动第三方程序、运行钩子、联网下载或发起账号授权。请先核对插件文件。",
+        "Check the package first. Installing or enabling a trusted local plugin may run third-party programs and hooks, download content or request account access.");
+    return button(label, () => {
+      if (confirm([label + " · " + heading.textContent + "?", origin, profileWarning, warning].join("\n"))) {
+        actions.run("plugin_manage", { operation, id: row.id, marketplace, revision, confirmProfile: true });
+      }
+    }, "small");
+  }
   async function read() {
     load.disabled = true;
     try {
-      const result = await actions.inspect({ action: "plugin_read", id: row.id });
+      const result = await actions.inspect({ action: "plugin_read", id: row.id, marketplace });
       if (!panel.isConnected) return;
       details.replaceChildren();
+      if (str(result.description) && result.description !== row.description) details.append(note(str(result.description)));
       for (const [key, label] of [["skills", tr("技能", "Skills")], ["hooks", tr("钩子", "Hooks")],
-        ["apps", tr("应用", "Apps")], ["mcpServers", tr("MCP 服务", "MCP servers")]]) {
+        ["apps", tr("应用", "Apps")], ["mcpServers", tr("MCP 服务", "MCP servers")],
+        ["appTemplates", tr("应用模板", "App templates")], ["scheduledTasks", tr("计划任务", "Scheduled tasks")],
+        ["capabilities", tr("能力", "Capabilities")], ["keywords", tr("关键词", "Keywords")]]) {
         const values = list(result[key]).map(str).filter(Boolean);
         if (values.length) details.append(note(label + " · " + values.join(", ")));
       }
       if (result.truncated) details.append(clipped());
       if (!details.childElementCount) details.append(note(tr("未列出组件。", "No components listed.")));
+      const revision = str(result.revision);
+      if (revision) {
+        const controls = el("div", "row");
+        if (row.installed) controls.append(manage(row.enabled ? "disable" : "enable", enableLabel(!row.enabled), revision),
+          manage("uninstall", tr("卸载插件", "Uninstall plugin"), revision));
+        else controls.append(manage("install", tr("安装插件", "Install plugin"), revision));
+        details.append(note(profileWarning), controls);
+      } else details.append(note(tr("此处仅可查看，请在本机 Codex 中管理此插件。", "Read-only here. Manage this plugin in local Codex.")));
       load.remove();
     } catch (error) {
       details.replaceChildren(note(errorText(error)));
@@ -140,8 +242,14 @@ function plugin(row: Wire, actions: PanelActions) {
       if (confirm(label + " · " + str(row.name) + "?")) actions.run("plugin_toggle", { id: row.id, enabled });
     }, "small"));
   }
-  panel.append(heading, note(row.sessionDisabled ? tr("本会话已停用", "Disabled in this session")
-    : row.enabled ? tr("已启用", "Enabled") : tr("已停用", "Disabled")));
+  panel.append(heading);
+  if (origin) panel.append(note(origin));
+  const meta = [row.displayName !== row.name && str(row.displayName), str(row.developer), str(row.category)].filter(Boolean);
+  if (meta.length) panel.append(note(meta.join(" · ")));
+  panel.append(note([row.featured && tr("推荐", "Featured"), !row.installed ? tr("未安装", "Not installed")
+    : row.sessionDisabled ? tr("本会话已停用", "Disabled in this session") : row.enabled ? tr("已启用", "Enabled") : tr("已停用", "Disabled"),
+    labels.get(str(row.disabledReason)) || labels.get(str(row.availability)), labels.get(str(row.policy)),
+    labels.get(str(row.authPolicy))].filter(Boolean).join(" · ")));
   if (str(row.description)) panel.append(note(str(row.description)));
   panel.append(controls, details);
   return panel;
@@ -161,10 +269,6 @@ function summary(row: Wire) {
   panel.append(el("h4", "break", str(row.name)));
   const status = [
     typeof row.allowed === "boolean" && (row.allowed ? tr("策略允许", "Allowed by policy") : tr("策略禁止", "Blocked by policy")),
-    row.active && tr("当前会话", "Current session"), row.preferred && tr("默认提供商", "Default provider"),
-    str(row.type), str(row.key) !== str(row.name) && str(row.key),
-    typeof row.beta === "boolean" && (row.beta ? "Beta" : tr("开发中", "In development")),
-    typeof row.defaultEnabled === "boolean" && (row.defaultEnabled ? tr("默认开启", "On by default") : tr("默认关闭", "Off by default")),
     typeof row.installed === "boolean" && (row.installed ? tr("已安装", "Installed") : tr("未安装", "Not installed")),
     typeof row.enabled === "boolean" && (row.enabled ? tr("已启用", "Enabled") : tr("停用", "Disabled")),
     typeof row.accessible === "boolean" && (row.accessible ? tr("可用", "Accessible") : tr("不可用", "Unavailable"))].filter(Boolean);
@@ -173,33 +277,101 @@ function summary(row: Wire) {
   return panel;
 }
 
-export function resourceGroup(kind: "plugins" | "mcp" | "apps" | "experimental" | "providers" | "profiles" | "layers", label: string, actions: PanelActions) {
+export function resourceGroup(kind: "plugins" | "marketplace" | "mcp" | "apps" | "experimental" | "providers" | "profiles" | "layers" | "warnings" | "hooks", label: string, actions: PanelActions) {
   const body = el("div", "provider-list stack stack--tight");
   const feedback = note("");
   feedback.setAttribute("role", "status");
   const refresh = button(tr("刷新", "Refresh"), () => void load(), "button--quiet small");
   const group = section(kind, label, feedback, body, refresh);
+  const plugins = kind === "plugins" || kind === "marketplace";
+  const search = el("input");
+  search.type = "search";
+  search.name = kind + "-search";
+  const more = button("", () => void load(true), "button--quiet small");
+  more.hidden = true;
+  const entries = new Map<string, { text: string; node: HTMLElement }>();
+  let total = 0;
+  if (plugins) {
+    if (kind === "marketplace") feedback.before(note(tr(
+      "列出 Codex 已发现的本地市场和缓存。打开详情后可管理符合条件的本地包。Git、npm 和远程包请在本机 Codex 中安装。",
+      "Browse local marketplaces and cached catalogs discovered by Codex. Open details to manage eligible local packages. Use local Codex to install Git, npm and remote packages.")));
+    feedback.before(field(tr("搜索已加载的插件和市场", "Search loaded plugins and marketplaces"), search));
+    refresh.before(more);
+    search.addEventListener("input", filter);
+  }
+  if (kind === "experimental") {
+    feedback.before(note(tr("按名称、说明、阶段或状态搜索。运行时开关会影响此 Codex 服务的所有会话。其余功能请在本机 Codex 核对。",
+      "Search by name, description, stage or status. Runtime switches affect every session on this Codex server. Check other features in local Codex.")),
+      field(tr("搜索功能", "Search features"), search));
+    search.addEventListener("input", filter);
+  }
+  if (kind === "providers") feedback.before(note(tr(
+    "图像生成和网页搜索是默认提供商声明的能力。只有能核实来源和认证方式的已配置网关可切换。切换前请核对网关地址。",
+    "Image generation and web search are capabilities reported for the default provider. Switching requires verified configured gateways. Check the destination first.")));
   if (kind === "layers") feedback.before(note(tr(
     "按优先级从高到低列出配置层及常用设置名称。会话临时设置可能另有覆盖。配置值和路径已隐藏。",
     "Layers and common setting names in descending priority. Session overrides may apply. Values and paths are hidden.")));
   let loaded = false;
-  async function load() {
+  function filter() {
+    const term = search.value.trim().toLowerCase();
+    let count = 0;
+    for (const { node, text } of entries.values()) {
+      node.hidden = !text.includes(term);
+      if (!node.hidden) count++;
+    }
+    if (kind === "experimental") {
+      notice(feedback, tr("匹配功能 · ", "Matching features · ") + count + "/" + entries.size);
+      return;
+    }
+    more.hidden = entries.size >= total;
+    more.textContent = tr("加载更多插件", "Load more plugins") + " · " + entries.size + "/" + total;
+    notice(feedback, total ? (term ? tr("匹配插件 · ", "Matching plugins · ") : tr("已加载 · ", "Loaded · ")) + count + "/" + total
+      : tr("没有条目。", "No entries."));
+  }
+  async function load(append = false) {
     if (!group.isConnected || refresh.disabled) return;
-    refresh.disabled = true;
+    refresh.disabled = more.disabled = true;
     notice(feedback, tr("读取中…", "Loading…"));
     try {
-      const result = await actions.inspect({ action: "resources", kind });
+      const result = await actions.inspect({ action: "resources", kind, ...(append && { offset: entries.size }) });
       if (!group.isConnected) return;
       const rows = list(result.items).map(object);
-      body.replaceChildren(...rows.map(row => kind === "mcp" ? server(row) : kind === "plugins" ? plugin(row, actions) :
-        summary(kind === "layers" ? { ...row, name: layerNames.get(str(row.name)) } : row)));
-      notice(feedback, rows.length ? "" : tr("没有条目。", "No entries."));
-      if (result.truncated) body.append(clipped());
+      if (plugins) {
+        if (append && (!rows.length || total !== result.total || rows.some(row => entries.has(str(row.id))))) {
+          throw new Error(tr("插件清单已变化，请刷新。", "Plugins changed. Refresh to continue."));
+        }
+        if (!append) entries.clear();
+        total = num(result.total) ?? rows.length;
+        for (const row of rows) {
+          const node = plugin(row, actions, kind === "marketplace");
+          entries.set(str(row.id), { text: node.textContent.toLowerCase(), node });
+        }
+        body.replaceChildren(...Array.from(entries.values(), entry => entry.node));
+        filter();
+      } else if (kind === "experimental") {
+        entries.clear();
+        for (const row of rows) {
+          const node = feature(row, actions);
+          entries.set(str(row.key), { node, text: node.textContent.toLowerCase() });
+        }
+        body.replaceChildren(...Array.from(entries.values(), entry => entry.node));
+        filter();
+      } else {
+        body.replaceChildren(...(kind === "warnings" ? warnings(result) : kind === "hooks" ? hooks(result) :
+          rows.map(row => kind === "mcp" ? server(row, actions) : kind === "providers" ? provider(row, actions)
+            : summary(kind === "layers" ? { ...row, name: layerNames.get(str(row.name)) } : row))));
+        notice(feedback, rows.length ? "" : tr("没有条目。", "No entries."));
+      }
+      if (result.truncated && more.hidden) body.append(clipped());
       loaded = true;
     } catch (error) {
-      body.replaceChildren();
+      if (!append) {
+        body.replaceChildren();
+        entries.clear();
+      }
+      more.hidden = true;
       notice(feedback, errorText(error));
-    } finally { refresh.disabled = false; }
+    } finally { refresh.disabled = more.disabled = false; }
   }
   group.addEventListener("toggle", () => { if (group.open && !loaded) void load(); });
   return group;
