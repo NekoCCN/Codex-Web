@@ -160,19 +160,31 @@ export function openPluginBridge(api: Api, dialog: HTMLDialogElement, session: S
 
   const next = button("", () => {
     const rows = el("div", "bridge-results");
+    const useCodex = el("input");
+    useCodex.type = "checkbox";
+    const confirmation = el("label", "bridge-select small");
+    confirmation.append(useCodex, el("span", "break", tr("同意采用 Codex 的工具可见性设置。Pi 中需要搜索或通过代码调用的工具在这里可能直接可用。",
+      "Use Codex tool visibility. Tools that require search or code in Pi may be available directly here.")));
     const create = button(tr("确认并新建会话", "Confirm and start session"), () => {
       create.disabled = true;
+      useCodex.disabled = true;
       cancel.disabled = true;
-      void run({ action: "start", ids: [...selected.keys()], confirmed: true }, data => {
+      void run({ action: "start", ids: [...selected.keys()], confirmed: true, useCodexExposure: useCodex.checked || undefined }, data => {
         const created = parseSession(data.session);
         if (!created || created.cwd !== session.cwd) throw new Error(tr("未收到新会话。", "No new session was returned."));
         dialog.close();
         open(created);
-      }).finally(() => { create.disabled = false; cancel.disabled = false; });
+      }).finally(() => { useCodex.disabled = create.disabled = cancel.disabled = false; });
     }, "button--primary");
+    const hasMcp = [...selected.values()].some(row => row.kind === "mcp");
+    if (hasMcp) {
+      create.disabled = true;
+      useCodex.addEventListener("change", () => { create.disabled = !useCodex.checked; });
+    }
     for (const row of selected.values()) {
       const line = el("div", "bridge-row");
       line.append(el("strong", "break", invocation(row)), hint([row.from, row.kind === "mcp" && row.url].filter(Boolean).join(" · ")));
+      if (row.exposure) line.append(hint("Pi · " + str(row.exposure)));
       if (row.explicitOnly) line.append(hint(tr("仅手动调用", "Explicit invocation only")));
       if (list(row.references).length) line.append(hint(list(row.references).join(" · ")));
       rows.append(line);
@@ -182,7 +194,8 @@ export function openPluginBridge(api: Api, dialog: HTMLDialogElement, session: S
       hint(tr("仅用于这次新会话。仅载入技能和模板正文及列出的说明文件，不复制脚本或登录信息。会话关闭后需重新选择。",
         "For this new session only. Loads Markdown and listed text references only. Scripts and logins stay in place. Re-select after closing.")),
       hint(tr("只加载你信任的内容。选中的 MCP 端点将由本机 CLI 连接，调用工具可能发送会话数据。",
-        "Load only trusted content. The local CLI connects to selected MCP endpoints. Tool calls may transmit session data.")), create);
+        "Load only trusted content. The local CLI connects to selected MCP endpoints. Tool calls may transmit session data.")),
+      ...(hasMcp ? [confirmation] : []), create);
   }, "button--primary");
   const reset = button(tr("清空选择", "Clear"), () => {
     selected.clear();
@@ -236,6 +249,7 @@ export function openPluginBridge(api: Api, dialog: HTMLDialogElement, session: S
           ? (row.preview ? tr("浏览器配色", "Browser palette") : tr("无法转换此主题", "Unsupported theme"))
           : row.alias ? invocation(row) : reasons.get(str(row.reason));
         name.append(title, hint([row.from, availability].filter(Boolean).join(" · ")));
+        if (row.exposure) name.append(hint("Pi · " + str(row.exposure)));
         if (row.explicitOnly) name.append(hint(tr("仅手动调用", "Explicit invocation only")));
         if (row.description) name.append(hint(str(row.description)));
         if (row.local) {

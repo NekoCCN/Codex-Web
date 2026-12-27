@@ -1228,6 +1228,15 @@ for (const width of [320, 1440]) native("Chromium peer plugins preview, draft an
     await click("#send-command");
     await wait(q(modal + " .bridge-row") + "?.getClientRects().length");
     await fits();
+    await click(modal + ' input[aria-label="lookup"]');
+    await click(modal + " footer .button--primary");
+    const confirm = modal + " .stack:not([hidden]) > .button--primary";
+    await wait(q(confirm) + "?.disabled && " + q(modal) + ".innerText.includes('deferred')");
+    await fits();
+    await click(modal + ' .stack:not([hidden]) > label.bridge-select input');
+    await wait("!" + q(confirm) + ".disabled");
+    await click(modal + " .stack:not([hidden]) > .button--quiet");
+    await click(modal + " footer .button--quiet");
     await click(modal + ' .bridge-row:has(input[aria-label="inspect"]) button');
     await click(modal + ' .field input');
     await browser.type('"test case" done');

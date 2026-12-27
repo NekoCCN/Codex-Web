@@ -12,7 +12,7 @@ export const pluginInput = z.discriminatedUnion("action", [
     kind: z.enum(["", "skill", "prompt", "mcp", "theme", "native"]).default(""), offset: z.int().min(0).max(1024).default(0) }),
   z.strictObject({ sessionId: sessionKey, action: z.literal("preview"), id, reference: z.string().max(320).optional() }),
   z.strictObject({ sessionId: sessionKey, action: z.literal("start"), confirmed: z.literal(true),
-    ids: z.array(id).min(1).max(24).refine(list => new Set(list).size === list.length) }),
+    useCodexExposure: z.literal(true).optional(), ids: z.array(id).min(1).max(24).refine(list => new Set(list).size === list.length) }),
 ]);
 
 const changed = () => new WebError(409, "plugin_changed", "资源已变化或不支持加载，请刷新后重新选择。");
@@ -49,7 +49,7 @@ export async function pluginBridge(env: NodeJS.ProcessEnv, input: z.infer<typeof
   const selected: Resource[] = [];
   for (const id of input.ids) {
     const item = files.rows.get(id);
-    if (!item?.alias || item.reason) throw changed();
+    if (!item?.alias || item.reason || item.exposure && !input.useCodexExposure) throw changed();
     if (selected.some(other => other.kind === item.kind && other.alias === item.alias)) {
       throw new WebError(409, "plugin_conflict", "选中的资源重名，请保留其中一个版本。");
     }

@@ -18,9 +18,10 @@ export async function file(path: string, body: string) {
 }
 export async function install(home: string, url = "https://example.org/mcp") {
   const servers = { mcpServers: {
-    lookup: { url }, private: { url, headers: { Authorization: "SECRET_HEADER" } },
+    lookup: { url, exposure: "deferred" }, private: { url, headers: { Authorization: "SECRET_HEADER" } },
     login: { url: "https://SECRET_USER@example.com/mcp?token=SECRET_TOKEN" },
     pathSecret: { url: "https://example.com/SECRET_PATH/mcp" },
+    hidden: { url, exposure: "hidden" }, filtered: { url, exposure: "direct", toolExposure: { "*": "hidden" } },
     blocked: { url, enabled: false }, shell: { command: "SECRET_EXEC", args: ["SECRET_ARG"] },
   } };
   const root = join(home, ".pi", "agent");

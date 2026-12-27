@@ -44,7 +44,11 @@ native("peer catalog is local, bounded, read-only and content-checked at selecti
       expect(rows.find(row => row.name === "lookup")?.alias).toStartWith(prefix + "_lookup_");
       expect(rows.find(row => row.name === "shell")?.reason).toBe("native");
       expect(rows.find(row => row.name === "login")?.reason).toBe("credentials");
-      expect(rows.find(row => row.name === "blocked")?.reason).toBe("policy");
+      for (const name of ["blocked", "hidden", "filtered"]) {
+        const item = rows.find(row => row.name === name)!;
+        expect(item.reason).toBe("policy");
+        expect(item.url).toBeUndefined();
+      }
       expect(rows.find(row => row.name === "pathSecret")?.reason).toBe("credentials");
       expect(rows.filter(row => row.alias)).toHaveLength(3);
       expect((await app.api("plugin-bridge", { ...list, kind: "skill", search: "STUDIO" })).total).toBe(1);
@@ -153,9 +157,12 @@ native("portable MCP registration connects only after confirmation and carries n
     try {
       const sessionId = record((await app.api("sessions", { cwd: f.cwd })).session).id;
       const page = await app.api("plugin-bridge", { action: "list", sessionId, kind: "mcp" });
-      const { id, alias } = array(page.items).map(record).find(row => row.name === "lookup")!;
+      const { id, alias, exposure } = array(page.items).map(record).find(row => row.name === "lookup")!;
+      expect(exposure).toBe("deferred");
+      const input = { action: "start", sessionId, confirmed: true, ids: [id] };
+      await app.api("plugin-bridge", input, 409);
       expect(methods).toHaveLength(0);
-      const created = record((await app.api("plugin-bridge", { action: "start", sessionId, confirmed: true, ids: [id] }, 201)).session);
+      const created = record((await app.api("plugin-bridge", { ...input, useCodexExposure: true }, 201)).session);
       const path = "sessions/" + created.id;
       const status = async (path: string) => JSON.stringify(await app.api(path + "/provider-actions", { action: "resources", kind: "mcp" }));
       for (let i = 0; i < 30 && !methods.includes("tools/list"); i++) {
@@ -224,6 +231,14 @@ test("profile restrictions and ambiguous server names never forward settings or 
     rows = await scan();
     expect(rows.some(row => row.kind === "skill" && row.alias)).toBe(false);
     expect(JSON.stringify(rows)).not.toContain("PEER_SKILL_TEXT");
+    await file(join(f.profile, "config.toml"), '[mcp_servers.lookup]\nurl="https://example.org/mcp"\nenabled=false\n');
+    await file(join(root, "mcp.json"), JSON.stringify({ mcpServers: Object.fromEntries(
+      ["lookup", "direct", "deferred", "codemode", "codemode-deferred", "wrong"].map(name =>
+        [name, { url: "https://example.org/mcp", ...(name !== "lookup" && { exposure: name }) }])) }));
+    rows = await scan();
+    expect(rows.find(row => row.name === "lookup")?.reason).toBe("policy");
+    expect(rows.filter(row => row.kind === "mcp" && row.alias).map(row => row.exposure).sort())
+      .toEqual(["codemode", "codemode", "deferred", "direct"]);
     await file(join(root, "settings.json"), "{broken");
     expect((await scan()).some(item => item.alias || item.body)).toBe(false);
   } finally { await f.close(); }

@@ -18,6 +18,7 @@ export type Resource = {
   local?: "disabled" | "name" | "target";
   references?: Record<string, string>;
   explicitOnly?: true;
+  exposure?: "direct" | "deferred" | "codemode";
   palette?: PeerPalette;
   alias?: string; body?: string; url?: string; reason?: "native" | "policy" | "credentials";
 };
@@ -30,7 +31,7 @@ export function inside(root: string, path: string) {
 // A portable endpoint cannot inherit headers, auth, tool filters, disabled flags or command execution.
 function portableUrl(config: WireObject) {
   if (typeof config.url !== "string" || config.url.length > 300 || (config.enabled !== undefined && config.enabled !== true) ||
-      Object.keys(config).some(key => !["url", "enabled", "type", "description", "transport"].includes(key)) ||
+      Object.keys(config).some(key => !["url", "enabled", "type", "description", "transport", "exposure"].includes(key)) ||
       [config.type, config.transport].some(v => v !== undefined && !["http", "streamable-http", "streamable_http"].includes(String(v)))) return;
   try {
     const url = new URL(config.url);
@@ -125,17 +126,23 @@ export class PeerFiles {
       if (this.full) break;
       if (!/^[a-z0-9][a-z0-9._-]{0,79}$/iu.test(name)) continue;
       const config = record(item);
+      const exposure = config.exposure === undefined || config.exposure === "codemode-deferred" ? "codemode" : config.exposure;
+      const restricted = disabled || config.enabled === false || Object.hasOwn(config, "toolExposure");
       const url = portableUrl(config);
-      const reason = disabled || config.enabled === false ? "policy" : config.command ? "native" : "credentials";
       const alias = this.prefix + "_" + name.toLowerCase().replace(/[.-]/gu, "_").slice(0, 38) + "_" + digest([from, name, url]).slice(0, 8);
       const local = record(this.localServers[name]);
       const target = typeof config.command === "string" && config.command === local.command &&
         config.cwd === local.cwd && JSON.stringify(config.args ?? []) === JSON.stringify(local.args ?? []) ||
         typeof config.url === "string" && config.url === local.url;
-      this.add("mcp", from, name, {
-        ...(Object.hasOwn(this.localServers, name) && { local: local.enabled === false ? "disabled" : target ? "target" : "name" }),
-        ...(url && !disabled ? { alias, url, description: new URL(url).origin } : { reason }),
-      });
+      const match = Object.hasOwn(this.localServers, name)
+        ? local.enabled === false ? "disabled" : target ? "target" : "name" : undefined;
+      if (restricted || match === "disabled" && target ||
+          exposure !== "direct" && exposure !== "deferred" && exposure !== "codemode") {
+        this.add("mcp", from, name, { local: match, reason: "policy" });
+      } else {
+        this.add("mcp", from, name, { local: match,
+          ...(url ? { alias, url, exposure, description: new URL(url).origin } : { reason: config.command ? "native" : "credentials" }) });
+      }
     }
   }
 
