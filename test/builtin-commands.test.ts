@@ -15,7 +15,7 @@ describe("builtin command allowlist", () => {
     expect(parseBuiltinInput("/rules ../AGENTS.md").kind).toBe("malformed");
   });
 
-  test.each(["/title", "/statusline", "/remote", "/rc", "/voice", "/raw", "/multi-agents", "/debug", "/feedback", "/import", "/memories", "/btw", "/side", "/plugin-bridge", "/cd", "/add-dir", "/warnings", "/marketplace", "/worktree", "/pi-plugins", "/theme", "/keybindings", "/clear", "/pwd", "/providers", "/profiles", "/init", "/experimental", "/debug-config", "/recap"])("%s opens a Web control without accepting terminal options", text => {
+  test.each(["/title", "/statusline", "/remote", "/rc", "/voice", "/raw", "/multi-agents", "/debug", "/feedback", "/import", "/memories", "/btw", "/side", "/plugin-bridge", "/cd", "/add-dir", "/warnings", "/marketplace", "/projects", "/worktree", "/pi-plugins", "/theme", "/keybindings", "/clear", "/pwd", "/providers", "/profiles", "/init", "/experimental", "/debug-config", "/recap"])("%s opens a Web control without accepting terminal options", text => {
     expect(opensReadOnlyView(text)).toBe(true);
     expect(parseBuiltinInput(text + " set").kind).toBe("malformed");
   });

@@ -80,7 +80,8 @@ async function open(browser: Bun.WebView, app: App, screen: Screen, session?: st
     const known = /退出当前 Codex 账号|Sign out of Codex|清除当前会话的目标|Clear the goal|移除这条排队输入|Remove this queued message|切换至 账号|Switch to Account|添加账号|Add an account|写入 Codex 用户配置|Updates the Codex profile|重新加载所有 MCP|Reload all MCP|开始 MCP 授权|Start MCP authorization|仅更改当前 Codex 进程|Updates this Codex process|确认显示当前线程|Show the memory summary|确认调用当前模型|Call the current model|将诊断包保存|关闭当前会话/u.test(data.message);
     const importing = /导入当前项目的整类资源|Import this entire project category/u.test(data.message);
     const preview = /读取这项 MCP 资源|Read this MCP resource/u.test(data.message);
-    void browser.cdp("Page.handleJavaScriptDialog", { accept: data.type === "confirm" && (known || importing || preview) && decisions.shift() === true });
+    const project = /确认更新 Codex 项目或分区|Update Codex projects or sections/u.test(data.message);
+    void browser.cdp("Page.handleJavaScriptDialog", { accept: data.type === "confirm" && (known || importing || preview || project) && decisions.shift() === true });
   });
   const query = (selector: string) => "document.querySelector(" + quote(selector) + ")";
   const wait = (expression: string) => eventually(expression, async () =>
@@ -1323,5 +1324,51 @@ native("Chromium raw Markdown can be edited locally, downloaded and cleared with
     expect(await browser.evaluate(ui.query(selector) + ".value")).toBe("");
     expect(JSON.stringify((await app.api(path)).messages)).toContain("Seed complete");
     expect(f.requests).toHaveLength(1);
+  });
+}, 35_000);
+
+for (const screen of [desktop, compact, phone]) native("Chromium manages native projects and sections for one thread at " + screen.width + "px", async () => {
+  await fixture(undefined, async (f, app) => {
+    const { id, path } = await initialSession(f, app);
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, id);
+    const { click, expand, label, fill, contains, fits } = ui;
+    const root = ui.section("projects");
+    const buttons = root + " button";
+    const project = label("所属项目", "Project") + " · ";
+    const section = label("会话分区", "Thread section") + " · ";
+    const unassigned = label("未分配", "Unassigned");
+    await expand("projects");
+    await contains(root, project + unassigned);
+    await fill(root + ' input[name="nativeProjectName"]', "Atlas");
+    const create = label("创建并加入", "Create and join");
+    ui.decisions.push(false, true, true, true, true, true, true);
+    await click(buttons, create);
+    await eventually("cancel project creation", async () => ui.confirmations.length === 1 ? true : undefined);
+    expect(ui.confirmations[0]).toContain(f.cwd);
+    expect((await app.api(path + "/provider-actions", { action: "project_inventory" })).projects).toEqual([]);
+    await click(buttons, create);
+    await contains(root, project + "Atlas");
+    await click(root + " summary", label("重命名所选项目", "Rename selected project"));
+    await fill(root + ' input[name="nativeProjectRename"]', "Ocean");
+    await click(buttons, label("保存名称", "Save name"));
+    await contains(root, project + "Ocean");
+    await fits();
+    await click(buttons, label("移入分区", "Move to section"));
+    await contains(root, section + label("置顶", "Pinned"));
+    await click(root + " summary", label("新建会话分区", "New thread section"));
+    await fill(root + ' input[name="nativeSectionName"]', "Journal");
+    await click(buttons, label("创建并移入", "Create and move"));
+    await contains(root, section + "Journal");
+    await contains(root, project + "Ocean");
+    await fits();
+    await click(buttons, label("移出项目", "Leave project"));
+    await contains(root, project + unassigned);
+    await contains(root, section + "Journal");
+    await click(buttons, label("移出分区", "Leave section"));
+    await contains(root, section + unassigned);
+    expect(ui.confirmations).toHaveLength(7);
+    expect(f.requests).toHaveLength(1);
+    await fits();
   });
 }, 35_000);

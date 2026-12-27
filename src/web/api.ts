@@ -63,6 +63,8 @@ const serviceErrors = new Map([
   ["git_changed", tr("文件状态已变化，请刷新。", "The file changed. Refresh the list.")],
   ["workspace_refused", tr("目录不可用。", "Directory unavailable.")],
   ["roots_changed", tr("附加目录或权限已变化。请在 /add-dir 中刷新并核对目录。", "Folder access changed. Refresh and check the folders in /add-dir.")],
+  ["projects_changed", tr("项目、会话归属或工作目录已变化，请刷新后核对。", "Projects, assignments or the working folder changed. Refresh and check the selection.")],
+  ["projects_unconfirmed", tr("操作可能已部分生效。请刷新并核对项目和分区，避免重复创建。", "Some changes may have been saved. Refresh projects and sections before retrying.")],
   ["workspace_confirmation_stale", tr("目录已变化，请重新打开。", "Directory changed. Open it again.")],
   ["workspace_confirmation_limit", tr("操作太多，请稍后重试。", "Too many requests. Try again shortly.")],
   ["session_not_found", tr("找不到会话。", "Session not found.")],

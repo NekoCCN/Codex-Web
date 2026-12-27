@@ -53,6 +53,7 @@ export const panelCommands = [
   ["worktree", "worktrees", "Git 工作树与工作目录", "Git worktrees and working directory"],
   ["cd", "worktrees", "在指定目录新建会话", "Start a session in another directory"],
   ["add-dir", "workspaceRoots", "会话工作区与附加目录", "Session workspaces and extra folders"],
+  ["projects", "projects", "Codex 项目与会话分区", "Codex projects and thread sections"],
   ["marketplace", "marketplace", "插件市场", "Plugin marketplace"],
   ["pi-plugins", "peerPlugins", "使用 Pi 插件资源", "Use Pi plugin resources"],
   ["plugin-bridge", "peerPlugins", "跨平台插件", "Cross-platform plugins"],

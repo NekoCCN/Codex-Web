@@ -56,6 +56,15 @@
 
 **永久删除 `/delete` 仅限本机终端。** 在网页的命令列表搜索 `/delete`，可以查看原因并打开「会话总览」。直接输入该命令不会发送给模型或更改历史。Codex 0.180.0 的 [`thread/delete`](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/thread_delete.rs#L31-L110) 会递归删除所有派生子会话，即使不选择保存的侧聊也如此。接口不能要求「仅当没有子会话时才删除」。[列表查询](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/state/src/runtime/threads.rs#L1326-L1362)还可能遗漏索引不完整的子会话，预先检查无法保证只删除一条记录。
 
+## Codex 项目与会话分区
+
+输入 `/projects`，也可以从工作区打开「Codex 项目与会话分区」。仅本机直连的前台独立工作台提供管理操作。这里的项目和分区由 Codex App Server 保存，不会移动文件、改动工作目录、扩大权限或触发模型调用。
+
+- 只列出以当前已授权工作目录为唯一根目录的项目。选择「创建项目」只会新建项目。选择「创建并加入」会[创建项目并把当前会话加入其中](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/projects.rs#L125-L195)。选中已有项目后可以改名，名称对使用该项目的所有会话可见。
+- 「加入项目」和「移出项目」只改[当前会话的项目归属](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/thread_processor.rs#L2313-L2369)。尚未写入本机历史的空会话可以创建项目，保存后刷新即可更改归属。当前项目同时指向其他目录或无法核对时，网页会隐藏其名称并保留原归属。
+- 选择「置顶」或本目录最近 64 条未归档会话用过的分区，再点「移入分区」。[每条会话只属于一个分区](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/thread_processor.rs#L867-L915)，更换分区会替换原先的置顶或分组，项目归属不变。「创建并移入」会先[创建共用分区](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/thread_sections.rs#L45-L84)再迁入当前会话。若第二步失败，分区可能已创建。请先刷新核对，避免重复创建。
+- 网页不接受自填路径或线程编号，不提供批量移动、删除或修改分区名称。写入前后会核对原生记录。其他客户端可独立修改这些记录，请避免并发操作。旧版 Windows 桌面端曾有[用户报告侧栏项目归属与 App Server 不一致](https://github.com/openai/codex/issues/54482)。网页以本机 App Server 回读结果为准，不读写桌面端私有状态。
+
 ## 原生待办
 
 在独立模式下从网页新建会话，默认向 Codex 提供 `update_plan` 工具。模型调用后，网页通过 `turn/plan/updated` 显示进行中、已完成和待处理的事项，并在会话绑定中保留最近八次更新。模型自行决定是否调用。切换到计划模式不会自动创建清单。

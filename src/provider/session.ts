@@ -14,6 +14,7 @@ import { disabledIds, Resources } from "./resources.ts";
 import { RuntimeSettings } from "./runtime-settings.ts";
 import { ProjectImport } from "./project-import.ts";
 import { LocalMarkets } from "./local-market.ts";
+import { ThreadProjects } from "./thread-projects.ts";
 import { ThreadTools, threadToolRequest } from "./thread-tools.ts";
 import { busy, codexError, disconnected, invalidReply, type Rpc } from "./rpc.ts";
 
@@ -38,6 +39,7 @@ export class Session {
   readonly #runtime: RuntimeSettings;
   readonly #import: ProjectImport;
   readonly #markets: LocalMarkets;
+  readonly #projects: ThreadProjects;
   readonly #threadTools: ThreadTools;
   readonly #emit: (frame: WireObject) => void;
   readonly #binding: Binding;
@@ -77,6 +79,7 @@ export class Session {
     this.#runtime = new RuntimeSettings(catalog, binding.id, binding.cwd);
     this.#import = new ProjectImport(catalog, binding.cwd);
     this.#markets = new LocalMarkets(catalog, binding.cwd);
+    this.#projects = new ThreadProjects(catalog, binding.id, binding.cwd);
     this.#threadTools = new ThreadTools(catalog.rpc, binding.id);
     this.#name = title(record(started.thread).name);
     this.#autoTitle = autoTitle && !child && !timeline.entries.some(row => row.message?.role === "user");
@@ -807,6 +810,12 @@ export class Session {
           return this.#resources.list(action.kind, local ? disabledIds(this.#settings) : undefined, action.offset, local);
         }
         if (action.action === "plugin_read") return this.#resources.read(action.id, action.marketplace, local);
+        if (action.action === "project_inventory" || action.action === "project_change") {
+          if (!local || !this.#catalog.skillProfile) throw new WebError(403, "local_only", "项目和分区管理仅限本机直连独立 Codex。");
+          if (action.action === "project_inventory") return this.#projects.inventory();
+          if (!this.idle) throw busy();
+          return this.#modify(() => this.#projects.change(action));
+        }
         if (action.action === "marketplace_sources" || action.action === "marketplace_change") {
           if (!local || !this.#catalog.skillProfile) throw new WebError(403, "local_only", "市场注册仅限本机直连独立 Codex。");
           if (action.action === "marketplace_sources") return this.#markets.list();

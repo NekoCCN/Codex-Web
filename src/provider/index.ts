@@ -28,6 +28,7 @@ export class Provider {
   readonly #controller = new AbortController();
   #mutations = 0;
   #changingProfile = false;
+  #changingProjects = false;
   #boot?: Promise<WireObject>;
 
   constructor(command: readonly [string, ...string[]], cwd: string, readonly onEvent: (frame: WireObject) => void,
@@ -217,6 +218,8 @@ export class Provider {
       throw new WebError(409, "account_busy", "Codex 账号正在切换。请先完成或取消授权。");
     }
     if (write && this.#changingProfile) throw busy();
+    const projectWrite = type === "provider_action" && fields.action === "project_change";
+    if (projectWrite && this.#changingProjects) throw busy();
     const change = type === "provider_action" && profileMutation(fields.action);
     if (change) {
       if (this.#mutations || this.#opening.size || this.#catalog.mcpLogin.pending ||
@@ -226,10 +229,12 @@ export class Provider {
       }
       this.#changingProfile = true;
     }
+    if (projectWrite) this.#changingProjects = true;
     if (write) this.#mutations++;
     try { return await this.#request(type, fields, timeout, protocol); }
     finally {
       if (write) this.#mutations--;
+      if (projectWrite) this.#changingProjects = false;
       if (change) {
         this.#changingProfile = false;
         if (fields.action === "skill_toggle" || fields.action === "plugin_manage" || fields.action === "import_project") this.#receive("skills/changed", {});

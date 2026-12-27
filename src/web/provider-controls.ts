@@ -8,6 +8,7 @@ import { reportControls } from "./provider-report.ts";
 import { choice, section, type PanelActions } from "./provider-panel.ts";
 import { resourceGroup, skillGroup } from "./provider-resources.ts";
 import { projectImport } from "./provider-import.ts";
+import { threadProjects } from "./provider-projects.ts";
 import { tr, uiLocale } from "./locale.ts";
 
 const note = (value: string) => el("p", "muted small break", value);
@@ -169,6 +170,7 @@ export function providerControls(state: Wire, actions: PanelActions) {
   parts.push(workspaceChanges(str(state.diff), actions));
   parts.push(workspaceTrees(actions));
   parts.push(workspaceRoots(actions));
+  parts.push(threadProjects(state, actions));
   parts.push(threadMemory(state, actions), sideQuestion(state, actions));
   parts.push(connectionStatus("remote", state, actions), connectionStatus("voice", state, actions));
   parts.push(section("brief", tr("项目说明与会话回顾", "Project instructions and recap"),

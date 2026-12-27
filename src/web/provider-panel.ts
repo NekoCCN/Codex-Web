@@ -134,6 +134,7 @@ export function bindProviderPanel(api: Api, providerControls: (state: Wire, acti
       }
       report(confirmed && input?.action === "skill_toggle" ? tr("技能配置已保存，请新建会话使用更改。", "Skill settings saved. Start a new session to apply changes.")
         : confirmed && input?.action === "plugin_manage" ? tr("插件配置已保存。已加载的会话可能需要重开。", "Plugin settings saved. Loaded sessions may need to be reopened.")
+        : confirmed && input?.action === "project_change" ? tr("Codex 项目与分区已更新。", "Codex projects and sections updated.")
         : confirmed && input?.action === "marketplace_change" ? input.operation === "add"
           ? tr("本地市场已注册。", "Local marketplace registered.")
           : tr("已取消注册，源目录和缓存已保留。", "Marketplace unregistered. Source files and caches kept.")

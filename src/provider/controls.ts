@@ -6,7 +6,10 @@ const confirmProfile = z.literal(true);
 export const profileMutation = (action: unknown) =>
   ["skill_toggle", "plugin_manage", "mcp_toggle", "mcp_login", "mcp_reload", "provider_default", "experimental_toggle", "import_project", "marketplace_change"].includes(String(action));
 export const providerInspection = (action: unknown) =>
-  ["resources", "plugin_read", "mcp_login_status", "provider_review", "export_markdown", "import_inventory", "marketplace_sources"].includes(String(action));
+  ["resources", "plugin_read", "mcp_login_status", "provider_review", "export_markdown", "import_inventory", "marketplace_sources", "project_inventory"].includes(String(action));
+const projectName = z.string().min(1).max(80).refine(name => name === name.trim() &&
+  /^[\p{L}\p{N}][\p{L}\p{N}\p{M} _.,()（）·-]*$/u.test(name) &&
+  !/(?:\.\.|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[\w-]{6,}|[a-z0-9_-]{36,})/iu.test(name));
 const prompt = z.string().max(200_000).refine(text => text.trim().length > 0 && !text.includes("\0"));
 
 export const providerSettings = z.strictObject({
@@ -53,6 +56,14 @@ export const providerControl = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("mcp_resource_read"), id: opaque, confirmRead: z.literal(true) }),
   z.strictObject({ action: z.literal("marketplace_sources") }),
   z.strictObject({ action: z.literal("marketplace_change"), id: opaque, operation: z.enum(["add", "remove"]), confirmProfile }),
+  z.strictObject({ action: z.literal("project_inventory") }),
+  z.strictObject({ action: z.literal("project_change"), revision: opaque, confirmProject: z.literal(true),
+    change: z.discriminatedUnion("operation", [
+      z.strictObject({ operation: z.enum(["create", "create_join", "section_create"]), name: projectName }),
+      z.strictObject({ operation: z.literal("rename"), id: opaque, name: projectName }),
+      z.strictObject({ operation: z.enum(["join", "section_join"]), id: opaque }),
+      z.strictObject({ operation: z.enum(["leave", "section_leave"]) }),
+    ]) }),
   z.strictObject({ action: z.literal("provider_review"), id: opaque }),
   z.strictObject({ action: z.literal("import_inventory"), source: z.enum(["claude-code", "cursor"]) }),
   z.strictObject({ action: z.literal("import_project"), source: z.enum(["claude-code", "cursor"]), id: opaque, confirmProject: z.literal(true) }),
@@ -72,6 +83,7 @@ type Feature = { name: string; enabled: boolean };
 
 export type ProviderSettings = z.infer<typeof providerSettings>;
 export type ProviderControl = z.infer<typeof providerControl>;
+export { projectName };
 export type ResourceChange = Extract<ProviderControl, { action: "plugin_manage" | "mcp_reload" | "mcp_toggle" | "mcp_login" }>;
 export type ProviderOptions = {
   manageResources?: boolean;
