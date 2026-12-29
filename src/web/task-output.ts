@@ -5,7 +5,7 @@ import { tr } from "./locale.ts";
 import { prose } from "./markdown.ts";
 import { knownActivityState } from "./native-activity.ts";
 import { Transcript } from "./transcript.ts";
-import type { TranscriptEntry } from "./transcript.ts";
+import type { ToolTrace, TranscriptEntry } from "./transcript.ts";
 
 type Read = (key: string, cursor: string | undefined, signal: AbortSignal) => Promise<Wire>;
 export type BindTaskOutput = (detail: HTMLDetailsElement, host: HTMLElement, actions: HTMLElement, setModel: (effective?: Wire) => void) => void;
@@ -108,6 +108,7 @@ export function createTaskOutput() {
         conversation.setAttribute("aria-label", tr("子代理会话", "Subagent conversation"));
         const empty = el("p", "small muted", tr("暂无消息", "No messages yet"));
         let transcript: Transcript | undefined;
+        let lastProgress = "";
         let entries: TranscriptEntry[] = [];
         let structured = false;
         let omitted = false;
@@ -215,7 +216,7 @@ export function createTaskOutput() {
               if (!conversation.isConnected) {
                 root.append(empty, conversation);
                 const scroller = root.closest<HTMLElement>("#details-scroll, .task-reader-scroll") ?? root;
-                transcript = new Transcript(conversation, scroller, empty, false);
+                transcript = new Transcript(conversation, scroller, empty, !inTask);
               }
               if (selected) selected.setModel(undefined, taskStatus);
               status.textContent = [
@@ -228,8 +229,20 @@ export function createTaskOutput() {
               const page = str(data.next);
               if (transcriptCursor.test(page) && parseInt(page, 10) > (cursor ? parseInt(cursor, 10) : 0)) {
                 follow(page, 0);
-              } else if (active) follow(tail, 1500);
-              if (!cursor || content.length) transcript?.render(entries, "", new Map());
+              } else if (active) follow(tail, 750);
+              const progress = object(active && tail && data.live);
+              const revision = JSON.stringify(progress);
+              if (!cursor || content.length || revision !== lastProgress) {
+                lastProgress = revision;
+                const tools = new Map<string, ToolTrace>();
+                for (const item of list(progress.tools).map(object)) {
+                  const id = str(item.id), name = str(item.name);
+                  if (id && name) tools.set(id, { id, name, stage: "running", output: str(item.output) || undefined });
+                }
+                const text = str(progress.text);
+                const draft = { key: "task:stream", message: { role: "assistant", content: text } };
+                transcript?.render(text ? [...entries, draft] : entries, text ? draft.key : "", tools);
+              }
               return;
             }
             actions.hidden = false;

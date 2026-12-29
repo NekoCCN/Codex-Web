@@ -147,6 +147,41 @@ test("parallel jobs are bounded and cancelling a queued task preserves its reaso
   expect(JSON.stringify(await h.output(id))).not.toContain("FAKE_PRIVATE_VALUE");
 });
 
+test("parallel children isolate previews, deduplicate native tool events and only persist completed text", async () => {
+  await using h = await Harness.start();
+  const scope = { route: "parent", sessionId: h.owner, cwd: h.cwd, sessionFile: String(h.root.sessionFile) };
+  const ids: string[] = [];
+  for (const i of [0, 1]) {
+    await h.dispatch({ prompt: "Inspect " + i });
+    await waitFor(() => h.prompts.length === i + 1);
+    ids.push((await h.tasks()).find(row => !ids.includes(row.key!))!.key!);
+    const call = { type: "toolCall", id: "same", name: "bash", arguments: { command: "ls", password: "FAKE_PRIVATE" } };
+    if (i) h.emit(i, { type: "message_end", message: { role: "assistant", content: [call] } });
+    h.emit(i, { type: "tool_execution_start", toolName: call.name, toolCallId: call.id, args: call.arguments });
+    h.emit(i, { type: "tool_execution_update", toolCallId: call.id,
+      partialResult: { content: [{ type: "text", text: "preview-" + i + " token=FAKE_PRIVATE" }] } });
+    h.emit(i, { type: "message_update", message: { role: "assistant", content: [
+      { type: "thinking", thinking: "FAKE_PRIVATE" }, { type: "text", text: "draft-" + i },
+    ] } });
+  }
+  for (const [i, id] of ids.entries()) {
+    const live = h.engine.taskProgress(scope, id);
+    expect(live?.text).toBe("draft-" + i);
+    expect(live?.tools).toHaveLength(1);
+    expect(live?.tools[0]?.output).toContain("preview-" + i);
+    expect(JSON.stringify(live)).not.toContain("FAKE_PRIVATE");
+    for (const field of Object.keys(scope)) expect(h.engine.taskProgress({ ...scope, [field]: "other" }, id)).toBeUndefined();
+    h.emit(i, { type: "message_end", message: { role: "toolResult", toolName: "bash", toolCallId: "same", content: "ok" } });
+    h.finish(i, "finished");
+    await waitFor(async () => await h.status(id) === "completed");
+    expect(h.engine.taskProgress(scope, id)).toBeUndefined();
+    const saved = JSON.stringify(await h.journal(id));
+    expect(saved.match(/"type":"toolCall"/g)).toHaveLength(1);
+    expect(saved.match(/"role":"toolResult"/g)).toHaveLength(1);
+    expect(saved).not.toMatch(/FAKE_PRIVATE|preview-|draft-/);
+  }
+});
+
 test("task output survives shutdown, excludes private fields and supports signed transcript pagination", async () => {
   await using h = await Harness.start();
   await h.dispatch({ prompt: "Inspect token=FAKE_PRIVATE_VALUE" });

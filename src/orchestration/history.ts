@@ -127,7 +127,25 @@ export class Journal {
   #failed = false;
   #overflow = false;
   #tools = new Set<string>();
+  #running = new Map<string, { name: string; output?: string }>();
+  #reply = "";
   constructor(private readonly history: History, private readonly task: Task) {}
+
+  // Deltas are snapshots. Persist only finished messages, never each intermediate token.
+  partial(text: string, call?: string) {
+    if (call === undefined) this.#reply = text.slice(0, 16_384);
+    else {
+      const tool = this.#running.get(call);
+      if (tool && this.#running.size <= 32) tool.output = text.slice(0, 16_384);
+    }
+  }
+
+  progress() {
+    if (!this.#handle || !active(this.task) || (!this.#reply && !this.#running.size)) return;
+    const preview = (text: string) => redactInline(clean(text)).text.slice(0, 4096);
+    return { text: preview(this.#reply), tools: [...this.#running].slice(-32).map(([id, { name, output }]) =>
+      ({ id, name, output: output && preview(output) })) };
+  }
 
   async begin() {
     await privateDirectory(this.history.dir);
@@ -141,10 +159,23 @@ export class Journal {
   }
 
   message(value: WireObject) {
+    if (value.role === "assistant") this.#reply = "";
     const { row, filtered } = projectChildMessage(value);
     if (!row || !this.#handle) return;
+    // Pi announces calls in its assistant message. Codex sends only a tool start and a result.
+    if (row.role === "assistant" && Array.isArray(row.content)) {
+      const content = row.content.filter(part => {
+        if (part.type !== "toolCall") return true;
+        if (this.#running.has(part.id) || this.#tools.has(part.id)) return false;
+        this.#running.set(part.id, { name: part.name });
+        return true;
+      });
+      if (!content.length) return;
+      row.content = content;
+    }
     if (row.role === "toolResult" && typeof row.toolCallId === "string") {
       if (this.#tools.has(row.toolCallId)) return;
+      this.#running.delete(row.toolCallId);
       this.#tools.add(row.toolCallId);
     }
     let line = JSON.stringify({ type: "message", message: row, ...(filtered && { filtered }) }) + "\n";

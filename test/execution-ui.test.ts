@@ -611,6 +611,37 @@ browserTest("keyboard reaches the native controls in a short 390px inspector", a
   });
 }, 15_000);
 
+browserTest("active child previews replace drafts and tool output without duplicating the final reply", async () => {
+  let stage = 0;
+  const content = "#task-reader-content";
+  await workbench(390, 844, "dark", async browser => {
+    await clickInPane(browser, "#runtime-open-subagents");
+    await clickInPane(browser, ".task-run > summary");
+    await clickInPane(browser, ".task-reader-open");
+    await wait(browser, text(content, "draft 0"));
+    await wait(browser, visible(content + " [data-state=running] .tool-summary"));
+    await browser.click(content + " .tool-summary");
+    await wait(browser, text(content, "partial 0"));
+    stage = 1;
+    await wait(browser, text(content, "partial 1"));
+    expect(await browser.evaluate(text(content, "draft 1"))).toBe(true);
+    expect(await browser.evaluate(text(content, "partial 0"))).toBe(false);
+    stage = 2;
+    await wait(browser, text(content, "final reply"));
+    expect(await browser.evaluate(`(() => {
+      const box = document.querySelector("#task-reader-content");
+      return [box.querySelectorAll(".tool-summary").length, !!box.querySelector("[data-state=running]"),
+        /partial|draft/.test(box.textContent), box.textContent.includes("complete output")];
+    })()`)).toEqual([1, false, false, true]);
+  }, undefined, "en", undefined, query => {
+    const messages = !query ? [{ role: "assistant", content: [{ type: "toolCall", id: "t", name: "bash", arguments: { command: "ls" } }] }]
+      : stage < 2 ? [] : [{ role: "toolResult", toolCallId: "t", toolName: "bash", content: "complete output" },
+        { role: "assistant", content: "final reply" }];
+    return Response.json({ status: "ok", source: "journal", taskStatus: stage < 2 ? "running" : "completed",
+      messages, tail: cursor, live: { text: "draft " + stage, tools: [{ id: "t", name: "bash", output: "partial " + stage }] } });
+  });
+}, 15000);
+
 browserTest("expanded child journal follows pages and new rows without clicks or duplicate output", async () => {
   const tail = `90.${"a".repeat(64)}`;
   const queries: string[] = [];

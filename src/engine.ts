@@ -404,6 +404,10 @@ export class Engine {
     return this.#peer.request(type, fields, timeout, onHistoryRow);
   }
 
+  get taskProgress() {
+    return this.#peer instanceof WorkbenchPeer ? this.#peer.taskProgress : undefined;
+  }
+
   async probe(): Promise<void> {
     await this.#connect();
   }

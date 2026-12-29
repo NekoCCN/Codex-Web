@@ -53,6 +53,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ method: "session/request_permission", id: "perm", params: permission });
     } else if (mode === "interactive" && !text.startsWith("Follow-up")) {
       update({ sessionUpdate: "tool_call", ...permission.toolCall, status: "pending" });
+      update({ sessionUpdate: "tool_call_update", toolCallId: "call-1", status: "in_progress",
+        content: [{ type: "content", content: { type: "text", text: "awaiting approval" } }] });
+      update({ sessionUpdate: "agent_thought_chunk", toolCallId: "call-1",
+        content: [{ type: "content", content: { type: "text", text: "private" } }] });
       send({ method: "fs/read_text_file", id: "unsupported", params: { sessionId, path: "/discard" } });
       send({ method: "session/request_permission", id: "perm", params: permission });
     } else if (mode === "unsafe") {

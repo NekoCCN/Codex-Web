@@ -8,6 +8,7 @@ import { SessionTools } from "./session-tools.ts";
 export class WorkbenchPeer {
   readonly #native: Provider;
   readonly #tasks: Orchestration;
+  readonly taskProgress: Orchestration["taskProgress"];
   readonly #tools: SessionTools;
   #stopping?: Promise<void>;
 
@@ -19,6 +20,7 @@ export class WorkbenchPeer {
       emit(frame);
     }, onExit, env, (parent, id, input, signal) => this.#tasks.delegate(parent, id, input, signal));
     this.#tasks = new Orchestration(this.#native, dataDir, emit, env);
+    this.taskProgress = this.#tasks.taskProgress;
     this.#tools = new SessionTools(this.#native, dataDir);
   }
 

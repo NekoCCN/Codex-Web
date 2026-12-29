@@ -67,6 +67,12 @@ export class Orchestration {
     this.#routes = new Routes(join(dataDir, "orchestration"), env);
   }
 
+  readonly taskProgress = (target: { route: string; cwd: string; sessionId: string; sessionFile: string }, id: string) => {
+    const job = [...this.#jobs].find(item => item.parent === target.route && item.file === target.sessionFile &&
+      item.history.owner === target.sessionId && item.history.cwd === target.cwd && item.task.id === id);
+    return job?.journal.progress();
+  };
+
   #history(state: WireObject) {
     const { sessionId, cwd } = state;
     if (typeof sessionId !== "string" || !sessionId || typeof cwd !== "string" || !cwd || !str(state.sessionFile) || state.archived) {
@@ -429,6 +435,7 @@ export class Orchestration {
     const { selection, task, history } = job;
     const acp = job.acp = await Acp.open(selection.spec!, this.env, history.cwd, selection.model, selection.reasoning, {
       message: row => { job.journal.message(row); this.#refresh(job.parent); },
+      partial: (text, call) => job.journal.partial(text, call),
       ask: (question, resolve) => this.#ask(job, question, async answer => resolve(str(answer.value) || undefined)),
     }, job.signal.signal);
     await this.#assertOwner(job);
@@ -546,6 +553,20 @@ export class Orchestration {
     const task = job.task;
     task.updated = now();
     switch (frame.type) {
+      case "message_update": {
+        const message = record(frame.message);
+        if (message.role === "assistant") job.journal.partial(textContent(message));
+        break;
+      }
+      case "tool_execution_start":
+        job.journal.message({ role: "assistant", timestamp: Date.now(), content: [
+          { type: "toolCall", id: frame.toolCallId, name: frame.toolName, arguments: frame.args },
+        ] });
+        this.#refresh(job.parent);
+        break;
+      case "tool_execution_update":
+        if (str(frame.toolCallId)) job.journal.partial(textContent(record(frame.partialResult)), str(frame.toolCallId));
+        break;
       case "message_end": {
         const message = record(frame.message);
         if (message.role === "assistant") {

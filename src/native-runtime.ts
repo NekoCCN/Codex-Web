@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Engine } from "./engine.ts";
 import { identity, projectTasks, scopedTasks } from "./native-runtime-projection.ts";
 import { projectTaskOutput, rememberTaskOutput, taskOutputPage } from "./native-runtime-task-output.ts";
-import { readChildTranscriptPage } from "./native-runtime-child-journal.ts";
+import { CHILD_TRANSCRIPT_PAGE_BYTES, readChildTranscriptPage } from "./native-runtime-child-journal.ts";
 import { taskDirectory } from "./orchestration/history.ts";
 import type { RuntimeTaskOwner } from "./native-runtime-projection.ts";
 import { array, entryId, WebError } from "./protocol.ts";
@@ -178,7 +178,7 @@ export async function readNativeChildTranscript(scope: RuntimeReadScope | Runtim
     const guard = await sameBinding(scope);
     if (guard || !scope.isCurrent()) return guard ?? ownershipChanged;
     const root = scope.engine.scope?.dataDir;
-    return readChildTranscriptPage({
+    const page = await readChildTranscriptPage({
       taskDir: root ? taskDirectory(root, target.cwd, target.sessionId) : undefined,
       cwd: target.cwd,
       parentSessionId: target.sessionId,
@@ -188,6 +188,11 @@ export async function readNativeChildTranscript(scope: RuntimeReadScope | Runtim
       sign: (offset, identity) => target.childTranscriptPageKey(key, offset, identity),
       verifyWorkspace: scope.verifyWorkspace,
     });
+    if (page.status !== "ok" || !page.tail) return page;
+    const live = scope.engine.taskProgress?.(target, task.id);
+    if (!live) return page;
+    const snapshot = { ...page, live };
+    return Buffer.byteLength(JSON.stringify(snapshot)) <= CHILD_TRANSCRIPT_PAGE_BYTES ? snapshot : page;
   });
 }
 

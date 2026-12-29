@@ -18,6 +18,7 @@ type Choice = { id: string; label: string };
 type Option = { key?: string; selected?: string; choices: Choice[] };
 export type AcpHooks = {
   message: (message: WireObject) => void;
+  partial?: (text: string, call?: string) => void;
   ask: (question: WireObject, answer: (value?: string) => void) => void;
 };
 
@@ -216,9 +217,11 @@ export class Acp {
       if (block.type === "text" && typeof block.text === "string") {
         if (this.#text.length + block.text.length > maxUpdate) throw failure();
         this.#text += block.text;
+        this.hooks?.partial?.(this.#text);
       }
     }
-    if (typeof item.toolCallId !== "string" || !this.hooks) return;
+    if (typeof item.toolCallId !== "string" || !this.hooks ||
+        (item.sessionUpdate !== "tool_call" && item.sessionUpdate !== "tool_call_update")) return;
     const call = item.toolCallId;
     if (item.sessionUpdate === "tool_call") {
       if (call.length > 1024 || this.#tools.size >= 1024) throw failure();
@@ -226,12 +229,14 @@ export class Acp {
       this.#tools.set(call, name);
       this.hooks.message({ role: "assistant", content: [{ type: "toolCall", name, id: call, arguments: record(item.rawInput) }] });
     }
-    if ((item.status === "completed" || item.status === "failed") && this.#tools.has(call)) {
-      const content = array(item.content).map(part => record(record(part).content)).filter(block => block.type === "text");
+    if (!this.#tools.has(call)) return;
+    const content = array(item.content).map(part => record(record(part).content))
+      .filter(block => block.type === "text" && typeof block.text === "string");
+    if (item.status === "completed" || item.status === "failed") {
       this.hooks.message({ role: "toolResult", toolName: this.#tools.get(call), toolCallId: call,
         isError: item.status === "failed", content });
       this.#tools.delete(call);
-    }
+    } else if (content.length) this.hooks.partial?.(content.map(part => part.text).join("\n"), call);
   }
 
   #permission(id: string | number, params: WireObject) {
