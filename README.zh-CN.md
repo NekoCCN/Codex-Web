@@ -3,6 +3,7 @@
 <p align="center"><strong>Codex CLI 的自托管开发工作台</strong><br>接续终端线程，审查 Git 更改，在独立工作树中验证另一种实现。</p>
 
 <p align="center">
+  <a href="https://www.npmjs.com/package/@chulise/codex-web"><img alt="npm" src="https://img.shields.io/npm/v/@chulise/codex-web?style=flat-square&amp;logo=npm&amp;color=cb3837"></a>
   <a href="#快速开始"><img alt="Bun 1.3 及以上" src="https://img.shields.io/badge/Bun-1.3%2B-f2ceab?style=flat-square&amp;logo=bun"></a>
   <a href="LICENSE"><img alt="MIT 许可证" src="https://img.shields.io/badge/license-MIT-137c70?style=flat-square"></a>
 </p>
@@ -36,7 +37,14 @@
 
 ## 快速开始
 
-准备 [Bun](https://bun.com/docs/installation) 1.3 以上和 [Codex CLI](https://developers.openai.com/codex/cli/)。本项目在 Linux、Bun 1.4.5 和 Codex CLI 0.180.0 下验证。首次运行时，克隆仓库并从源码启动。
+准备 [Bun](https://bun.com/docs/installation) 1.3 以上和 [Codex CLI](https://developers.openai.com/codex/cli/)。本项目在 Linux、Bun 1.4.5 和 Codex CLI 0.180.0 下验证。安装启动器需要 Node.js 18 或更高版本。在要操作的项目目录中运行以下命令。
+
+```sh
+npm install -g @chulise/codex-web
+codex-web
+```
+
+### 从源码启动
 
 ```sh
 codex --version

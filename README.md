@@ -3,6 +3,7 @@
 <p align="center"><strong>A self-hosted workspace for the Codex CLI</strong><br>Resume a terminal conversation, review a patch, and open the running application from a browser.</p>
 
 <p align="center">
+  <a href="https://www.npmjs.com/package/@chulise/codex-web"><img alt="npm" src="https://img.shields.io/npm/v/@chulise/codex-web?style=flat-square&amp;logo=npm&amp;color=cb3837"></a>
   <a href="#installation"><img alt="Bun 1.3 or later" src="https://img.shields.io/badge/Bun-1.3%2B-f2ceab?style=flat-square&amp;logo=bun"></a>
   <a href="https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md"><img alt="Tested with Codex CLI 0.180.0" src="https://img.shields.io/badge/Codex_CLI-0.180.0-3468b5?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-137c70?style=flat-square"></a>
@@ -44,7 +45,14 @@ Codex Web uses the [Codex App Server](https://github.com/openai/codex/blob/rust-
 
 ## Installation
 
-Install [Bun](https://bun.com/docs/installation) 1.3 or later and the [Codex CLI](https://developers.openai.com/codex/cli/). The Linux compatibility target is Bun 1.4.5 with Codex CLI 0.180.0. Clone this repository and start the workbench from its root directory.
+Install [Bun](https://bun.com/docs/installation) 1.3 or later and the [Codex CLI](https://developers.openai.com/codex/cli/). The Linux compatibility target is Bun 1.4.5 with Codex CLI 0.180.0. With Node.js 18 or later, install the launcher and run it from your project directory.
+
+```sh
+npm install -g @chulise/codex-web
+codex-web
+```
+
+### From source
 
 ```sh
 codex --version
