@@ -9,8 +9,7 @@ import { failure, privateDirectory, readPrivate, saveJson, trustedFile } from ".
 const backendId = z.string().regex(/^external-[a-z0-9][a-z0-9-]{0,69}$/);
 const role = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/);
 const level = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/);
-const binding = z.strictObject({ backend: backendId, model: portableModel.nullable(), reasoning: level.nullish() })
-  .refine(value => value.model || !value.reasoning);
+const binding = z.strictObject({ backend: backendId, model: portableModel.nullable(), reasoning: level.nullish() });
 const manifestSchema = z.strictObject({
   version: z.literal(1),
   roles: z.record(backendId, executable),
@@ -312,8 +311,9 @@ export class Routes {
     const description = target?.description ?? undefined;
     if (backend) {
       if (!this.#enabled(backend)) throw failure("backend_disabled");
-      const model = input.model ?? (target?.acpBinding ? target.acpBinding.model : this.#model(backend)) ?? undefined;
-      const reasoning = model === target?.acpBinding?.model ? target?.acpBinding?.reasoning ?? undefined : undefined;
+      const saved = target?.acpBinding;
+      const model = input.model ?? (saved ? saved.model : this.#model(backend)) ?? undefined;
+      const reasoning = !input.model || input.model === saved?.model ? saved?.reasoning ?? undefined : undefined;
       return { backend, spec: this.#manifest.roles[backend], model, reasoning, description };
     }
     const model = input.model ?? target?.model ?? parentModel;

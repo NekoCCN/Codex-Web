@@ -45,7 +45,7 @@ function fixture(create: typeof createAcpRoutes, otherModel: string) {
         health: { status: "ready", model: { selected: wrongModel ? "other/model" : input.model ?? "provider/default",
           match: input.model && !wrongModel ? "advertised" : "unknown",
           choices: [{ id: "provider/precise-model", label: "Precision model" }, { id: otherModel, label: "Other model" }] },
-        ...(input.model ? { reasoning: { selected: "low", choices: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] } } : {}) },
+        ...(input.model || input.section === "agents" ? { reasoning: { selected: "low", choices: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] } } : {}) },
       };
       if (input.action !== "set" || input.confirm !== true) throw new Error("Unexpected route request");
       if (rejectWrite) throw new Error("Configuration changed; no configuration was saved.");
@@ -149,7 +149,7 @@ browserTest("searches native categories, probes only the chosen backend and exac
     expect((await calls(browser)).at(-1)).toEqual({ surface: "backends", input: { action: "list" } });
     expect(await browser.evaluate(`!${match("external-disabled")}`)).toBe(true);
     await click(browser, "external-codex");
-    await wait(browser, match("Adapter default"));
+    await wait(browser, match("Follow backend default"));
     expect((await calls(browser)).at(-1)?.input).toEqual({ action: "probe", ...target, backend: "external-codex" });
     await filter(browser, "precision");
     await click(browser, "provider/precise-model");
@@ -194,7 +194,7 @@ browserTest("keeps the 320px model picker operable with long IDs, and the adapte
       });
     })()`)).toBe(true);
     await capture(browser, "mobile-320-models-dark");
-    await browser.evaluate(`(${match("Adapter default")}).focus()`);
+    await browser.evaluate(`(${match("Follow backend default")}).focus()`);
     await browser.press("Enter");
     await wait(browser, match("Confirm"));
     expect((await calls(browser)).filter(call => call.input.action === "probe").map(call => call.input))
@@ -204,6 +204,35 @@ browserTest("keeps the 320px model picker operable with long IDs, and the adapte
     await wait(browser, text("Binding saved"));
     expect(await writes(browser)).toEqual([change(target, { backend: "external-codex", model: null })]);
   }, 320, true);
+});
+
+browserTest("an automatic model can keep Thinking and switch back to a fixed model", async () => {
+  await testPage(async browser => {
+    const role = { ...target, section: "agents" };
+    await browser.evaluate("panel.open()");
+    await openRoute(browser, `agents:${target.name}`);
+    await click(browser, "Choose ACP backend");
+    await click(browser, "external-codex");
+    await click(browser, "Follow backend default");
+    await click(browser, "high");
+    await click(browser, "Confirm");
+    await wait(browser, match("Change Thinking"));
+    const auto = change(role, { backend: "external-codex", model: null, reasoning: "high" });
+    expect(await writes(browser)).toEqual([auto]);
+    await click(browser, "Change Thinking");
+    await click(browser, "low");
+    await click(browser, "Confirm");
+    await wait(browser, match("Choose ACP backend"));
+    await click(browser, "Choose ACP backend");
+    await click(browser, "external-codex");
+    await click(browser, "provider/precise-model");
+    await click(browser, "Adapter default");
+    await click(browser, "Confirm");
+    await wait(browser, match("Change Thinking"));
+    expect(await writes(browser)).toEqual([auto,
+      change(role, { backend: "external-codex", model: null, reasoning: "low" }),
+      change(role, { backend: "external-codex", model: "provider/precise-model" })]);
+  }, 390);
 });
 
 browserTest("clears Thinking and the binding independently on a disabled incompatible role without probing", async () => {

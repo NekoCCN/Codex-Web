@@ -1,5 +1,5 @@
 // Deterministic, offline ACP agent. All communication uses stdio.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const [file, mode] = process.argv.slice(2);
@@ -8,7 +8,7 @@ const reply = (id, result) => send({ id, result });
 const log = event => appendFileSync(file, JSON.stringify(event) + "\n", { mode: 0o600 });
 const sessionId = "alpha";
 const update = update => send({ method: "session/update", params: { sessionId, update } });
-let selected = "local-default", effort = "low", pending;
+let selected = mode === "rotating" && existsSync(file) ? "local/fine" : "local-default", effort = "low", pending;
 const config = () => mode === "readonly" ? [] : [
   { id: "deployment", category: "model", type: "select", name: "Deployment", currentValue: selected,
     options: [{ group: "demo", name: "Demo", options: [

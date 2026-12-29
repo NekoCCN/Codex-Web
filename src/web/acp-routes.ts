@@ -55,7 +55,8 @@ const reasoningId = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 const disabledRoute = () => tr("原生路由已停用或不存在。", "This native route is disabled or missing.");
 export const groupName = ({ section }: Pick<Target, "section">) => section === "agents" ? tr("角色", "Role") : tr("分类", "Category");
 export const nativeModel = (route: Route) => route.followsParent ? tr("跟随父会话", "Follows parent") : route.primary || unreported;
-const bindingModel = (binding: Binding) => binding.model ?? adapterDefault;
+export const followBackend = tr("跟随后端默认", "Follow backend default");
+const bindingModel = (binding: Binding) => binding.model ?? followBackend;
 export const routeKey = ({ section, name }: Pick<Target, "section" | "name">) => `${section}:${name}`;
 export function nativeModelChoices({ models }: Wire) {
   if (!Array.isArray(models)) throw new Error(tr("无法读取原生模型。", "Could not load native models."));
@@ -79,7 +80,7 @@ function bindingFrom(value: unknown): Binding | null {
   if (value == null) return null;
   const { backend, model, reasoning } = object(value);
   if (typeof backend !== "string" || !backend || (model !== null && (typeof model !== "string" || !model)) ||
-    (reasoning != null && (typeof reasoning !== "string" || model === null || !reasoningId.test(reasoning)))) return invalidReceipt();
+    (reasoning != null && (typeof reasoning !== "string" || !reasoningId.test(reasoning)))) return invalidReceipt();
   return { backend, model, ...(typeof reasoning === "string" ? { reasoning } : {}) };
 }
 
@@ -490,7 +491,7 @@ export function createAcpRoutes(host: HTMLElement, options: AcpEditorOptions & {
     if (!route.problem) {
       const choose = remote(tr("选择 ACP 后端", "Choose ACP backend"), () => pickBackend(route, choose), "button--primary");
       actions.append(choose);
-      if (binding?.model && route.backendEnabled === true) {
+      if (binding && route.backendEnabled === true) {
         const thinking = remote(tr("更改 Thinking", "Change Thinking"), () => pickThinking({ route, value: binding, action: "thinking" }, thinking));
         actions.append(thinking);
       }
@@ -715,7 +716,11 @@ export function createAcpRoutes(host: HTMLElement, options: AcpEditorOptions & {
       const selected = str(probe.model.selected);
       const models = probe.modelOverride ? choicesFrom(probe.model.choices, portableModel) : [];
       page.body.append(facts([tr("适配器报告", "Adapter reported"), selected || unreported]));
-      const useDefault = remote(adapterDefault, () => confirm({ route, value, action: "bind" }, useDefault), "acp-routes__row");
+      const useDefault = remote(followBackend, () => {
+        const edit = { route, value, action: "bind" } as const;
+        if (probe.thinkingOverride && Array.isArray(probe.reasoning.choices) && probe.reasoning.choices.length) pickThinking(edit, useDefault, probe);
+        else confirm(edit, useDefault);
+      }, "acp-routes__row");
       if (route.binding?.backend === backend && route.binding.model === null) {
         useDefault.append(el("span", "acp-routes__badge", tr("已保存", "Saved")));
       }
@@ -732,17 +737,19 @@ export function createAcpRoutes(host: HTMLElement, options: AcpEditorOptions & {
     });
   }
 
-  function pickThinking(edit: Edit & { readonly value: Binding }, opener: HTMLElement) {
+  function pickThinking(edit: Edit & { readonly value: Binding }, opener: HTMLElement, known?: ReturnType<typeof probeFrom>) {
     const { route, value, action } = edit;
     const { backend, model } = value;
-    if (model === null) return;
-    const page = enter(tr("选择 ACP Thinking", "Choose ACP Thinking"), { context: `${route.name} · ${backend} / ${model}`, opener });
+    const page = enter(tr("选择 ACP Thinking", "Choose ACP Thinking"), { context: `${route.name} · ${backend} / ${bindingModel(value)}`, opener });
     const selected = route.binding?.backend === backend && route.binding.model === model ? route.binding.reasoning : undefined;
-    read(page, { input: { action: "probe", ...targetOf(route), backend, model }, progress: tr("正在探测指定模型的 Thinking…", "Probing Thinking for the selected model…") }, wire => {
-      const probe = probeFrom(wire, route, value);
+    if (known) { show(known); sync(); }
+    else read(page, { input: { action: "probe", ...targetOf(route), backend, model },
+      progress: tr("正在探测指定模型的 Thinking…", "Probing Thinking for the selected model…") }, wire => show(probeFrom(wire, route, value)));
+
+    function show(probe: ReturnType<typeof probeFrom>) {
       const choices = choicesFrom(probe.reasoning.choices, id => reasoningId.test(id));
       const issue = probeIssue(probe.status) || (!probe.thinkingOverride ? tr("此适配器不支持覆盖 Thinking。", "This adapter does not support Thinking overrides.")
-        : probe.model.selected !== model ? tr("适配器未确认所选模型。", "Adapter did not confirm the selected model.")
+        : model !== null && probe.model.selected !== model ? tr("适配器未确认所选模型。", "Adapter did not confirm the selected model.")
         : !choices.length ? tr("此模型未公布 Thinking 档位。", "This model did not advertise Thinking levels.") : "");
       const savedThinking = [tr("已保存 Thinking", "Saved Thinking"), selected ?? (action === "bind" ? tr("无此模型的覆盖", "No override for this model") : adapterDefault)] as const;
       const defaultValue = { backend, model };
@@ -768,7 +775,7 @@ export function createAcpRoutes(host: HTMLElement, options: AcpEditorOptions & {
         list.append(row);
       }
       page.body.append(list);
-    });
+    }
   }
 
   function confirm(edit: Edit, opener: HTMLElement) {

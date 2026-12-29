@@ -29,8 +29,7 @@ const readTarget = { ...target, kind: routeKind.optional(), section: section.opt
 const routeRead = (input: { name: string; kind?: string; section?: string; backend?: string; model?: string | null }) =>
   input.kind === "external" ? backend.safeParse(input.name).success && (input.section === undefined || input.section === "agents") &&
     input.backend === undefined && input.model === undefined : input.section !== undefined;
-const binding = z.strictObject({ backend, model: model.nullable(), reasoning: reasoning.nullable().optional() })
-  .refine(input => input.model !== null || input.reasoning == null);
+const binding = z.strictObject({ backend, model: model.nullable(), reasoning: reasoning.nullable().optional() });
 const description = z.string().max(4096).refine(text => !text.includes("\0"));
 const edit = z.strictObject({ action: z.literal("set"), ...target, confirm: z.literal(true) });
 const routeInput = z.discriminatedUnion("action", [

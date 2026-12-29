@@ -55,6 +55,25 @@ test("trusted ACP preflight reads grouped options, validates overrides and only 
   expect(h.prompts).toHaveLength(0);
 });
 
+test("a route can follow the current adapter model with saved Thinking or pin a one-off model", async () => {
+  await using h = await start("rotating");
+  const value = { backend: role, model: null, reasoning: "high" };
+  expect(await h.acp("routes", { ...bound, value })).toMatchObject({ acpBinding: value, changed: true });
+  await h.restart();
+  const run = { role: "reviewer", source: "acp" };
+  await h.dispatch(run);
+  await waitFor(async () => (await h.tasks())[0]?.status === "completed");
+  expect((await h.tasks())[0]?.effectiveModel).toMatchObject({ modelId: "local/fine", reasoning: "high" });
+  const settings = (await exchange(h)).filter(row => row.method === "session/set_config_option");
+  expect(settings.map(row => record(row.params).configId)).toEqual(["effort", "effort"]);
+  await h.dispatch({ ...run, model: "local-default" });
+  await waitFor(async () => (await h.tasks()).filter(row => row.status === "completed").length === 2);
+  expect((await h.tasks()).map(task => task.effectiveModel)).toContainEqual(
+    expect.objectContaining({ modelId: "local-default", reasoning: "low" }));
+  await expect(h.acp("routes", { ...bound, value: { ...value, reasoning: "unsupported" } })).rejects.toThrow("external_model_read_only");
+  expect(await h.acp("routes", { action: "show", ...target })).toMatchObject({ acpBinding: value });
+});
+
 test("ACP and native tasks run independently, hot binding persists, and disabled or moved routes cannot fall back", async () => {
   await using h = await start();
   const manifest = await readFile(h.env.WEB_ACP_MANIFEST!, "utf8");
