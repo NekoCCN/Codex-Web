@@ -101,6 +101,22 @@ test("ACP and native tasks run independently, hot binding persists, and disabled
   expect(await h.acp("backends", { role, action: "enable", confirm: true })).toMatchObject({ enabled: true });
 });
 
+test("ACP matches terminal deltas by call, records silent exits and separates commentary from the answer", async () => {
+  await using h = await start("terminal");
+  await h.dispatch({ role });
+  const id = (await h.tasks())[0]!.key!;
+  await waitFor(async () => await h.status(id) === "completed");
+  const page = await h.journal(id);
+  if (page.status !== "ok") throw new Error("Missing transcript");
+  const output = JSON.stringify(page.messages);
+  expect(output).toContain("first second");
+  expect(output).not.toMatch(/wrong terminal|FAKE_PRIVATE|private raw output/);
+  expect(page.messages.filter(row => row.role === "toolResult").map(row => row.toolCallId)).toEqual(["call-1", "silent"]);
+  expect(output).toContain("Starting now");
+  expect(output.indexOf("Starting now")).toBeLessThan(output.indexOf("toolCall"));
+  expect(page.messages.at(-1)).toMatchObject({ role: "assistant", content: "Done" });
+});
+
 test("ACP tools require an explicit matching decision, unsupported methods and tool output remain scoped", async () => {
   await using h = await start("interactive");
   await h.dispatch({ role });

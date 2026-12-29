@@ -111,7 +111,9 @@ export class Acp {
   #closing = false;
   #prompting = false;
   #text = "";
-  #tools = new Map<string, string>();
+  #replyStart = 0;
+  #tools = new Map<string, { name: string; output: string; truncated: boolean }>();
+  #buffered = 0;
   #permissions = new Map<string | number, () => void>();
 
   private constructor(launch: Launch, readonly cwd: string, readonly hooks?: AcpHooks) {
@@ -217,26 +219,43 @@ export class Acp {
       if (block.type === "text" && typeof block.text === "string") {
         if (this.#text.length + block.text.length > maxUpdate) throw failure();
         this.#text += block.text;
-        this.hooks?.partial?.(this.#text);
+        this.hooks?.partial?.(this.#text.slice(this.#replyStart));
       }
     }
     if (typeof item.toolCallId !== "string" || !this.hooks ||
         (item.sessionUpdate !== "tool_call" && item.sessionUpdate !== "tool_call_update")) return;
     const call = item.toolCallId;
-    if (item.sessionUpdate === "tool_call") {
-      if (call.length > 1024 || this.#tools.size >= 1024) throw failure();
+    if (item.sessionUpdate === "tool_call" && !this.#tools.has(call)) {
+      if (!call || call.length > 1024 || this.#tools.size >= 1024) throw failure();
       const name = Object.hasOwn(toolNames, String(item.kind)) ? toolNames[String(item.kind)] : "acp";
-      this.#tools.set(call, name);
-      this.hooks.message({ role: "assistant", content: [{ type: "toolCall", name, id: call, arguments: record(item.rawInput) }] });
+      this.#tools.set(call, { name, output: "", truncated: false });
+      const text = this.#text.slice(this.#replyStart);
+      this.#replyStart = this.#text.length;
+      this.hooks.message({ role: "assistant", content: [
+        ...(text ? [{ type: "text", text }] : []),
+        { type: "toolCall", name, id: call, arguments: record(item.rawInput) },
+      ] });
     }
-    if (!this.#tools.has(call)) return;
-    const content = array(item.content).map(part => record(record(part).content))
-      .filter(block => block.type === "text" && typeof block.text === "string");
+    const tool = this.#tools.get(call);
+    if (!tool) return;
+    // ACP content replaces the display. codex-acp sends terminal text separately as matched deltas.
+    const chunk = record(record(item._meta).terminal_output_delta);
+    const append = tool.name === "bash" && chunk.terminal_id === call && typeof chunk.data === "string";
+    if (append || Array.isArray(item.content)) {
+      const output = append ? tool.output + chunk.data : array(item.content).map(part => record(record(part).content))
+        .filter(block => block.type === "text" && typeof block.text === "string").map(block => block.text).join("\n");
+      this.#buffered -= tool.output.length;
+      tool.output = output.slice(0, Math.min(128 * 1024, maxUpdate - this.#buffered));
+      tool.truncated = (append && tool.truncated) || tool.output.length < output.length;
+      this.#buffered += tool.output.length;
+      this.hooks.partial?.(tool.output, call);
+    }
     if (item.status === "completed" || item.status === "failed") {
-      this.hooks.message({ role: "toolResult", toolName: this.#tools.get(call), toolCallId: call,
-        isError: item.status === "failed", content });
+      this.hooks.message({ role: "toolResult", toolName: tool.name, toolCallId: call,
+        isError: item.status === "failed", content: tool.output, ...(tool.truncated && { truncated: true }) });
+      this.#buffered -= tool.output.length;
       this.#tools.delete(call);
-    } else if (content.length) this.hooks.partial?.(content.map(part => part.text).join("\n"), call);
+    }
   }
 
   #permission(id: string | number, params: WireObject) {
@@ -260,11 +279,13 @@ export class Acp {
 
   async prompt(text: string, ms = turnTimeout) {
     this.#text = "";
+    this.#replyStart = this.#buffered = 0;
+    this.#tools.clear();
     this.#prompting = true;
     try {
       const result = await this.#request("session/prompt", { sessionId: this.#id, prompt: [{ type: "text", text }] }, ms);
       if (result.stopReason !== "end_turn" || this.#permissions.size) throw failure();
-      return this.#text;
+      return this.#text.slice(this.#replyStart);
     } finally { this.#prompting = false; }
   }
 

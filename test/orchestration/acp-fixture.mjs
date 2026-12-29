@@ -49,6 +49,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     const text = params.prompt[0].text;
     if (text.startsWith("Reply with exactly ")) {
       done(mode === "bad-nonce" ? "bad" : text.split(" ")[3].slice(0, -1));
+    } else if (mode === "terminal") {
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Starting now" } });
+      update({ sessionUpdate: "tool_call", ...permission.toolCall, status: "in_progress" });
+      for (const [terminal_id, data] of [["other", "wrong terminal"], ["call-1", "first "], ["call-1", "second token=FAKE_PRIVATE"]]) {
+        update({ sessionUpdate: "tool_call_update", toolCallId: "call-1", _meta: { terminal_output_delta: { terminal_id, data } } });
+      }
+      update({ sessionUpdate: "tool_call_update", toolCallId: "call-1", status: "completed", rawOutput: "private raw output" });
+      update({ sessionUpdate: "tool_call", ...permission.toolCall, toolCallId: "silent", status: "completed", content: [] });
+      done("Done");
     } else if (mode === "stalled") {
       send({ method: "session/request_permission", id: "perm", params: permission });
     } else if (mode === "interactive" && !text.startsWith("Follow-up")) {
