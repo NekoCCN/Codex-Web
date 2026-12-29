@@ -63,14 +63,14 @@ test("release and npm packages ship the same private Native extensions", async (
     const release = join(releaseRoot, id);
     const npm = join(npmRoot, "package");
     const manifest = await Bun.file(join(npm, "package.json")).json();
-    expect(manifest).toMatchObject({ name, version, bin: { [name]: `bin/${name}.js` } });
+    expect(manifest).toMatchObject({ name: "@chulise/codex-web", version, bin: { [name]: `bin/${name}.js` } });
     expect(manifest.private).toBeUndefined();
     expect((await Bun.file("package.json").json()).private).toBe(true);
     expect(manifest.scripts).toBeUndefined();
     expect(manifest.dependencies).toBeUndefined();
     const readme = await readFile(join(npm, "README.md"), "utf8");
     expect(readme).toContain(`./${id}.tgz`);
-    expect(readme).toContain(`npm install -g ${name}`);
+    expect(readme).toContain(`npm install -g ${manifest.name}`);
     for (const [flag, expected] of [["--version", version], ["--help", name], ["service", name]]) {
       const child = Bun.spawn(["node", join(npm, "bin", `${name}.js`), flag], {
         cwd: root, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot },

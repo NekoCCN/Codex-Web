@@ -249,7 +249,7 @@ codex-web service register
 codex-web service status
 ```
 
-Use `start`, `stop` or `restart` as needed. Run `codex-web service unregister` before `npm uninstall --global codex-web`. User data remains in place.
+Use `start`, `stop` or `restart` as needed. Run `codex-web service unregister` before `npm uninstall --global @chulise/codex-web`. User data remains in place.
 
 ### Configuration reference
 

@@ -5,7 +5,7 @@
 ## 安装与启动
 
 ```sh
-npm install -g codex-web
+npm install -g @chulise/codex-web
 codex-web --version
 codex-web --help
 ```
@@ -15,7 +15,7 @@ codex-web --help
 - `codex-web tui` 打开交互启动器。设置保存在 `~/.codex-web/launcher` 下，可通过 `CODEX_WEB_DATA` 更改工作台数据目录。
 - `codex-web serve` 直接在前台运行，只读启动环境。没有交互终端时，裸命令也使用这一模式。
 - `codex-web service --help` 查看后台服务命令。Linux 使用用户级 systemd，Windows 使用当前用户的计划任务。先停止同端口的前台实例，再运行 `codex-web service register` 注册并启动。可以用 `status`、`start`、`stop`、`restart` 和 `unregister` 管理。后台服务在启动时重新读取已保存的设置。更新后若安装路径不变，重启服务即可。
-- 卸载前先注销已注册的服务，然后执行 `npm uninstall --global codex-web`。用户数据独立保留。
+- 卸载前先注销已注册的服务，然后执行 `npm uninstall --global @chulise/codex-web`。用户数据独立保留。
 
 ## 离线安装
 

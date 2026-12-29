@@ -1,4 +1,4 @@
-import { chmod, copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,7 +6,7 @@ import { name, version } from "../package.json";
 import manifest from "../packaging/npm/manifest.json";
 
 const id = `${name}-${version}`;
-if (Object.hasOwn(manifest, "private") || manifest.name !== name || Object.keys(manifest.bin).length !== 1 ||
+if (Object.hasOwn(manifest, "private") || manifest.name !== `@chulise/${name}` || Object.keys(manifest.bin).length !== 1 ||
     !Object.hasOwn(manifest.bin, name) || Object.values(manifest.bin)[0] !== `bin/${name}.js`) {
   throw new Error("Expected a public npm package with a matching name and executable.");
 }
@@ -37,6 +37,8 @@ try {
   const code = await pack.exited;
   if (code !== 0) throw new Error(`npm pack failed with exit code ${code}.`);
   const file = join(output, `${id}.tgz`);
+  // Keep the existing offline installer filename when npm prefixes it with the scope.
+  await rename(join(output, `chulise-${id}.tgz`), file);
   const digest = new Bun.CryptoHasher("sha256").update(await Bun.file(file).bytes()).digest("hex");
   await Bun.write(`${file}.sha256`, `${digest}  ${id}.tgz\n`);
   console.log(`${file}\n${file}.sha256`);
