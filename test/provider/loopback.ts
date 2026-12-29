@@ -4,12 +4,13 @@ import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Provider } from "../../src/provider/index.ts";
+import type { Delegate } from "../../src/provider/tools.ts";
 import { record, type WireObject } from "../../src/protocol.ts";
 
 export type Reply = string | { tool: string; args: WireObject; namespace?: string };
 
 /** Real Codex CLI, isolated HOME, no inherited credentials or upstream model calls. */
-export async function loopback() {
+export async function loopback(delegate?: Delegate) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "codex-web-native-")));
   const profile = join(root, "profile"), cwd = join(root, "work");
   await mkdir(profile); await mkdir(cwd); await mkdir(join(root, "tmp"));
@@ -89,7 +90,7 @@ export async function loopback() {
   const provider = () => native ??= new Provider(command, cwd, event => {
     events.push(event);
     bus.emit(String(event.type), event);
-  }, () => {}, env);
+  }, () => {}, env, delegate);
   async function open(options: WireObject = {}) {
     const { sessionId, state } = await provider().request("open_session", {
       cwd, sessionPath: join(root, crypto.randomUUID() + ".jsonl"), auto_title: true, ...options,

@@ -161,7 +161,7 @@ test("Dynamic Web tools are limited to an active matching turn and omit delivery
     },
   };
   const tools = new Map([[tool.name, tool]]);
-  const session = { child: false, archived: false, closing: false, id: "thread", cwd: "/work", currentTurnId: "turn", path: "/web" };
+  const session = { child: false, archived: false, closing: false, route: "web-id", id: "thread", cwd: "/work", currentTurnId: "turn", path: "/web" };
   const request = { threadId: "thread", turnId: "turn", callId: "call", tool: tool.name };
   const signal = new AbortController().signal;
   for (const revoked of [undefined, { ...session, child: true }, { ...session, archived: true }, { ...session, closing: true },

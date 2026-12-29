@@ -63,7 +63,7 @@ unix("Unix sharing checks private owner, permissions, canonical alias, direct so
 }, 20000);
 
 unix("Two clients join an active native turn, receive both directions, and deliver a Web tool only on the originating client", async () => {
-  const f = await loopback();
+  const f = await loopback(async () => "not available on shared hosts");
   const gate = Promise.withResolvers<string>();
   try {
     const host = await f.share();
@@ -76,7 +76,7 @@ unix("Two clients join an active native turn, receive both directions, and deliv
       const waiting = f.next("request");
       f.replies.push(gate.promise);
       await owner.request("prompt", { message: "终端侧输入" });
-      await waiting;
+      expect(array((await waiting).tools).map(record).some(row => row.name === "subagent")).toBe(false);
       const rows = array((await peer.request("codex_loaded")).rows).map(record);
       const id = owner.state.sessionId;
       expect(rows).toMatchObject([{ id, active: true, loaded: true, shared: true, cwd: f.cwd }]);

@@ -156,6 +156,41 @@ native("Real Responses stream calls all Web tools, yields usage and survives res
   expect(f.bridgeRequests.at(-1)).toMatchObject({ path: "another.txt" });
 });
 
+test.skipIf(!Bun.which("codex"))("Subagent tools use a live Web route, never reach child sessions, and stop with their turn", async () => {
+  const calls: unknown[] = [];
+  const waiting = Promise.withResolvers<AbortSignal>();
+  const f = await loopback(async (parent, callId, input, signal) => {
+    const state = await f.provider.request("get_state", { sessionId: parent });
+    calls.push({ parent, callId, input, streaming: state.isStreaming });
+    if (record(input).prompt) {
+      waiting.resolve(signal);
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+    }
+    return "subagent fixture result";
+  });
+  try {
+    const s = await f.open();
+    f.replies.push({ tool: "subagent", args: { action: "list" } }, "done");
+    await send(f, s, "list agents");
+    expect(array(f.requests[0]!.tools).map(record).some(row => row.name === "subagent")).toBe(true);
+    expect(calls).toEqual([{ parent: s.sessionId, callId: "call_resp_1", input: { action: "list" }, streaming: true }]);
+    expect(await content(s)).toContain("subagent fixture result");
+    const child = await f.open({ isChild: true });
+    await send(f, child, "child");
+    expect(array(f.requests.at(-1)!.tools).map(record).some(row => row.name === "subagent")).toBe(false);
+    await child.request("close_session");
+    f.replies.push({ tool: "subagent", args: { prompt: "wait" } });
+    await s.request("prompt", { message: "delegate" });
+    const signal = await waiting.promise;
+    expect(signal.aborted).toBe(false);
+    await s.request("abort");
+    expect(signal.aborted).toBe(true);
+    f.replies.push({ tool: "subagent", args: { action: "list" } }, "recovered");
+    await send(f, s, "next turn");
+    expect(calls).toHaveLength(3);
+  } finally { await f.close(); }
+}, 25000);
+
 native("History reopen, before-turn branches and whole-thread forks leave the source intact", async (f, s) => {
   const first = await send(f, s, "起点");
   const second = await send(f, s, "要编辑的后续输入");

@@ -1,3 +1,4 @@
+import { version as webVersion } from "../../package.json";
 import { PeerPlugins } from "../plugin-bridge.ts";
 import { basename, dirname, isAbsolute } from "node:path";
 import { realpath } from "node:fs/promises";
@@ -11,7 +12,7 @@ import { str, Timeline, title } from "./projection.ts";
 import { busy, disconnected, invalidReply, Rpc, stale } from "./rpc.ts";
 import { Session } from "./session.ts";
 import { searchFiles, searchThreads } from "./search.ts";
-import { runTool, toolSpecs, webTools } from "./tools.ts";
+import { runTool, toolSpecs, webTools, type Delegate } from "./tools.ts";
 
 const capabilities = ["codex", "session_model_scope", "session_held", "release_caller_aware", "entries_tail"];
 type Frame = { method: string; params: WireObject; id?: string | number };
@@ -32,13 +33,13 @@ export class Provider {
   #boot?: Promise<WireObject>;
 
   constructor(command: readonly [string, ...string[]], cwd: string, readonly onEvent: (frame: WireObject) => void,
-    onExit: (error: WebError) => void, env: NodeJS.ProcessEnv) {
-    this.#tools = webTools(env);
+    onExit: (error: WebError) => void, env: NodeJS.ProcessEnv, delegate?: Delegate) {
     this.#rpc = new Rpc(command, cwd, env, (method, params, id) => this.#receive(method, params, id), error => {
       this.#controller.abort();
       for (const session of this.#sessions.values()) void session.dispose();
       onExit(error);
     });
+    this.#tools = webTools(env, this.#rpc.socket ? undefined : delegate);
     const account = new Account(this.#rpc, () => {
       this.#catalog.refresh();
       this.onEvent({ type: "codex_account_changed" });
@@ -53,7 +54,7 @@ export class Provider {
   async #initialize() {
     const socket = this.#rpc.socket;
     const welcome = await this.#rpc.request("initialize", {
-      clientInfo: { name: "codex_web", version: "0.1.0", title: "Codex Web" },
+      clientInfo: { name: "codex_web", version: webVersion, title: "Codex Web" },
       // Explicit gateway OAuth is an app-server-wide policy. Do not change it on a shared host.
       capabilities: { experimentalApi: true, requiredHumanApproval: true, ...(!socket && { explicitGatewayOauth: true }) },
     }, 12_000);
@@ -301,7 +302,8 @@ export class Provider {
       if (method === "item/tool/call") {
         const deliver = this.#tools.has(str(params.tool)) && !params.namespace && session?.claimDelivery(params);
         if (this.#rpc.socket && !deliver) return;
-        const signal = AbortSignal.any([this.#controller.signal, AbortSignal.timeout(60_000), ...(session ? [session.deliverySignal] : [])]);
+        const lifetime = params.tool === "subagent" && session ? session.delegationSignal : AbortSignal.timeout(60_000);
+        const signal = AbortSignal.any([this.#controller.signal, lifetime, ...(session ? [session.deliverySignal] : [])]);
         void runTool(this.#tools, deliver ? session : undefined, params, signal).then(result => {
           if (!this.#controller.signal.aborted && !session?.closing) this.#rpc.send({ id, result });
         }).catch(() => {});

@@ -33,6 +33,7 @@ export class Session {
   readonly #admissions = new Map<string, Promise<WireObject>>();
   readonly #handledCalls = new Set<string>();
   readonly #delivery = new AbortController();
+  #delegation = new AbortController();
   readonly #waiters = new Set<Waiter>();
   readonly #rpc: Rpc;
   readonly #catalog: Catalog;
@@ -101,6 +102,7 @@ export class Session {
   get timeline() { return this.items.timeline; }
   get currentTurnId() { return this.#turn; }
   get deliverySignal() { return this.#delivery.signal; }
+  get delegationSignal() { return this.#delegation.signal; }
   get shared() { return !!this.#rpc.socket && !this.child; }
   claimDelivery(params: WireObject) {
     const call = str(params.callId);
@@ -282,6 +284,8 @@ export class Session {
 
   #begin(turnId: string) {
     if (!turnId || this.#turn === turnId || this.#lastTurn?.id === turnId) return;
+    this.#delegation.abort();
+    this.#delegation = new AbortController();
     this.#turn = turnId;
     this.#diff = undefined;
     this.#localInput = false;
@@ -294,6 +298,7 @@ export class Session {
     const turnId = str(turn.id);
     if (!turnId || this.#lastTurn?.id === turnId || (this.#turn && this.#turn !== turnId)) return;
     this.#lastTurn = pick(turn, ["id", "status", "error"]);
+    this.#delegation.abort();
     this.#turn = undefined;
     this.#localInput = false;
     this.items.finish(turn);
@@ -518,7 +523,9 @@ export class Session {
       return;
     }
     const previous = this.#lastTurn;
-    await this.#rpc.request("turn/interrupt", { threadId: this.id, turnId });
+    const interrupt = this.#rpc.request("turn/interrupt", { threadId: this.id, turnId });
+    this.#delegation.abort();
+    await interrupt;
     await this.#waitForEnd(previous, 8000);
   }
 
