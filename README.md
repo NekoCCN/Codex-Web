@@ -1,14 +1,50 @@
-# Codex Web
+<h1 align="center">Codex Web</h1>
 
-在浏览器里使用本机 Codex CLI。工作台沿用 [OmO Web](https://github.com/NekoCCN/OmO-Web) 的会话栏、对话区和运行详情，通过 [Codex App Server](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md) 连接 Codex。可独立运行，无需安装 OmO。
+<p align="center"><strong>A self-hosted workspace for the Codex CLI</strong><br>Resume a terminal conversation, review a patch, and open the running application from a browser.</p>
 
-[快速启动](#快速启动) · [功能入口](#功能入口) · [使用 Pi 插件](docs/plugin-bridge.md) · [安装包与访问设置](packaging/npm/README.md) · [终端共享](docs/codex-terminal.md) · [测试](#开发与验证)
+<p align="center">
+  <a href="#installation"><img alt="Bun 1.3 or later" src="https://img.shields.io/badge/Bun-1.3%2B-f2ceab?style=flat-square&amp;logo=bun"></a>
+  <a href="https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md"><img alt="Tested with Codex CLI 0.180.0" src="https://img.shields.io/badge/Codex_CLI-0.180.0-3468b5?style=flat-square"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-137c70?style=flat-square"></a>
+</p>
 
-![Codex Web 桌面版，展示会话列表、代码对话与工作区设置](docs/screenshots/workbench.png)
+<p align="center"><a href="#installation"><strong>Quick start</strong></a> · <a href="#features">Features</a> · <a href="#contents">Contents</a> · <a href="#development">Development</a> · <a href="README.zh-CN.md">简体中文</a></p>
 
-## 快速启动
+<table align="center" width="100%">
+<tr>
+<td width="33%" align="center"><a href="#working-across-sessions"><strong>Sessions</strong></a><br>One history across CLI and Web</td>
+<td width="34%" align="center"><a href="#git-and-code-review"><strong>Code review</strong></a><br>Compare a turn with the working tree</td>
+<td width="33%" align="center"><a href="#plugins-and-pi-compatibility"><strong>Extensions</strong></a><br>Use Codex plugins and selected Pi resources</td>
+</tr>
+</table>
 
-准备 [Bun](https://bun.com/docs/installation) 1.3 以上和 [Codex CLI](https://developers.openai.com/codex/cli/)。本项目在 Linux、Bun 1.4.5 和 Codex CLI 0.180.0 下验证。在本仓库根目录运行以下命令。
+![Codex Web with session history, a coding conversation and workspace controls](docs/screenshots/workbench.png)
+
+## Features
+
+Codex Web uses the [Codex App Server](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md) on your machine. The session list, conversation and inspector follow [OmO Web](https://github.com/NekoCCN/OmO-Web). Codex Web runs independently and needs no OmO installation.
+
+- **Continue work from the terminal.** Search native history, fork a conversation, or [join a live turn](#terminal-access) to follow tool calls and answer approval requests.
+- **Review a change.** Compare staged and unstaged edits, inspect the diff Codex reported for the turn, and [try an alternative in a worktree](#git-and-code-review).
+- **Manage Codex.** Check [account limits](#accounts-and-models), change workspace permissions, edit numbered presets, inspect hooks and manage local plugin marketplaces.
+- **Delegate a task.** Give a [subagent](#parallel-execution) an independent question, inspect its output and send follow-up instructions while the main conversation continues.
+- **Bring over a Pi workflow.** Preview a template with real arguments, add a skill for one session, or [apply a Pi palette](#mobile-layout-and-appearance) to this browser.
+- **Check the result on a phone.** Open a [development server preview](#development-server-previews), download an artifact or interact with a [GenUI report](#files-and-interactive-results).
+
+## Contents
+
+| Area | Sections |
+| --- | --- |
+| Getting started | [Installation](#installation) · [Local packages](#local-packages) |
+| Workspace | [Sessions](#working-across-sessions) · [Terminal access](#terminal-access) · [Messages](#messages-and-commands) · [Git and review](#git-and-code-review) |
+| Configuration | [Accounts and models](#accounts-and-models) · [Project instructions](#project-instructions-and-context) · [Plugins and Pi](#plugins-and-pi-compatibility) |
+| Execution | [Subagents and ACP](#parallel-execution) · [Application previews](#development-server-previews) · [Files and GenUI](#files-and-interactive-results) · [Mobile](#mobile-layout-and-appearance) |
+| Operations | [HTTPS](#direct-https) · [Reverse proxy](#reverse-proxy) · [Services](#service-lifecycle) · [Environment](#configuration-reference) |
+| Contributors | [Source map](#development) · [HTTP and events](#http-and-events) · [Checks and packaging](#checks-and-packaging) · [Troubleshooting](#troubleshooting) |
+
+## Installation
+
+Install [Bun](https://bun.com/docs/installation) 1.3 or later and the [Codex CLI](https://developers.openai.com/codex/cli/). The Linux compatibility target is Bun 1.4.5 with Codex CLI 0.180.0. From the root of this checkout, run:
 
 ```sh
 codex --version
@@ -16,83 +52,260 @@ bun install --frozen-lockfile
 bun run start
 ```
 
-打开 [http://127.0.0.1:4318](http://127.0.0.1:4318)，点左下角的「Codex 账号」检查登录，再选目录、新建会话。首次启动会编译前端，之后可用 `bun run serve` 复用构建。修改前端代码后重新执行 `bun run build`。
+Open [127.0.0.1:4318](http://127.0.0.1:4318). Check **Codex account** at the bottom of the sidebar, select a directory and create a session. A useful first request is “Find the test commands for this project and explain what they cover. Leave the files unchanged.” Review tool calls in the conversation.
 
-默认工作目录是启动目录。要操作其他项目，可在启动时指定已有的绝对路径。Linux 和 macOS 的多个路径之间用 `:`，Windows 用 `;`。
+The default workspace is the directory where the server starts. To work on another repository, substitute an existing directory below. After the initial build, `bun run serve` reuses the browser assets.
 
 ```sh
-CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run start
+CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run serve
 ```
 
-## 功能入口
+### Local packages
 
-| 位置 | 可执行的操作 |
+Run `bun run npm:pack` in the checkout to build both distributions. The npm launcher needs Node.js 18 or later. Install the local package from a trusted build with the following Linux commands:
+
+```sh
+cd dist/npm
+sha256sum -c codex-web-0.1.0.tgz.sha256 &&
+  npm install --global --offline --ignore-scripts ./codex-web-0.1.0.tgz
+codex-web --version
+```
+
+Run `codex-web tui` **from your project directory** and select the Web start option. Press Q to stop the foreground instance. Use `codex-web serve` to start directly with environment settings. See the [launcher guide](packaging/npm/README.md) for saved settings and removal.
+
+For a Bun-only deployment of the workbench, copy the archive and matching checksum from `dist/` to an empty directory on a host with Codex installed. Verify and extract them there, then point the server at an existing project:
+
+```sh
+sha256sum -c codex-web-0.1.0.tar.gz.sha256 &&
+  tar -xzf codex-web-0.1.0.tar.gz &&
+  CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun codex-web-0.1.0/dist/server.js
+```
+
+## Working across sessions
+
+Open session management in the sidebar to browse by project, search message text and preview a thread. Resume it to continue the work or fork it to compare approaches. The session header also offers rename, archive and terminal handoff when available.
+
+- `/projects` creates or renames a Codex project whose only root is the current authorized directory. Join or leave it, pin the thread or move it to a section. These operations organize history without moving files.
+- `/archive` opens archive options. Close the thread on all clients first. To undo an archive, select it in archived history and confirm restoration. Codex may also archive or restore descendant threads.
+- `/clear` starts a fresh session. `/quit` and `/exit` close an idle session after confirmation and retain its history. Permanent `/delete` remains a terminal operation because it can recursively delete descendants.
+
+### Terminal access
+
+The default server starts a private `codex app-server` over standard input and output. For live collaboration on Linux, follow the [shared terminal setup](docs/codex-terminal.md). Start a Codex App Server on a private Unix socket, connect the TUI with `codex --remote`, then point the workbench at the same socket and Codex profile.
+
+```sh
+CODEX_WEB_APP_SERVER_SOCKET="$HOME/.local/run/codex-web/shared.sock" \
+  CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run serve
+```
+
+Choose a loaded thread from the live session list. The first client to answer an approval resolves it for both. Closing the Web session detaches it. Stopping a shared turn interrupts it for everyone. Account controls are read-only here. Unset the socket variable and restart to return to standalone mode.
+
+### Messages and commands
+
+Type `/` to browse commands, `@` to reference a file, or use the paperclip to upload an attachment. While Codex is busy, steer the current turn or queue a follow-up. After stopping a standalone turn, recover returned text into the draft before refreshing the page. Reattach images manually. Shared sessions keep the native queue.
+
+| Command | What opens |
 | --- | --- |
-| 侧栏底部的 **Codex 账号** | 查看脱敏登录状态、套餐、额度窗口、余额和用量。使用 ChatGPT 浏览器或设备码登录，取消登录、退出或切换当前账号下的工作区 |
-| 详情 → **工作区** | 设置文件权限、命令审批、思考摘要和记忆。发起审查、管理目标和输入队列，查看后台终端 |
-| 工作区 → **Git 更改与本轮差异** | 用 `/diff` 查看当前目录内已暂存、未暂存和未跟踪的文件，按文件预览。Codex 返回的本轮差异单独显示 |
-| 工作区 → **项目说明与会话回顾** | 用 `/init` 或 `/recap` 打开面板，点击按钮把请求加入草稿。检查并发送后才会调用模型 |
-| 工作区 → **配置、技能与扩展** | 用 `/skills`、`/plugins`、`/marketplace` 和 `/mcp` [管理技能、插件与服务](docs/codex-terminal.md#mcp插件和应用)。`/hooks` 和 `/warnings` 可查看执行记录与警告 |
-| 工作区 → **提供商与配置** | `/debug-config` 查看来源，`/profiles` 查看权限配置。`/providers` 和 `/experimental` 支持[切换符合条件的默认提供商和运行时设置](docs/codex-terminal.md#运行时功能和模型提供商) |
-| 工作区 → **工作树与附加目录** | `/worktree`、`/cd` 和 `/add-dir` 可[创建隔离工作树、新开或复制会话、管理额外可写目录](docs/git-worktrees.md) |
-| 工作区 → **记忆与临时提问** | `/memories` 查看选用的记忆摘要，`/btw`、`/side` 发起或取消[一次性提问](docs/thread-tools.md)。`/remote`、`/rc`、`/voice` 可核对远控状态和音色目录 |
-| 工作区 → **项目与会话分区** | `/projects` 管理[当前目录的原生项目、线程归属、置顶和分区](docs/codex-terminal.md#codex-项目与会话分区) |
-| 工作区 → **项目导入** | `/import` 预检并按类别[导入 Claude Code 或 Cursor 项目资源](docs/codex-terminal.md#导入项目资源)，不覆盖现有文件 |
-| 详情 → **扩展 → 使用 Pi 插件** | `/pi-plugins` 或 `/plugin-bridge` [预览、插入草稿或在新会话使用 Pi 技能、模板与兼容 MCP](docs/plugin-bridge.md)。[预览或应用 Pi 主题配色](docs/pi-palettes.md) |
-| 外观与语言 | `/title`、`/statusline` [自定义浏览器标签和状态栏](docs/status-display.md)，默认不显示会话名或项目名 |
-| 详情 → **工作区 → 导出对话** | `/export` 直接下载 Markdown。`/raw` 打开可编辑副本，复制、下载或通过系统分享。只导出用户和助手正文，请先检查敏感信息 |
-| 详情 → **扩展** | 浏览当前会话可用的命令、技能和扩展 |
-| 侧栏 → **会话管理** | 按项目查看原生历史、搜索对话正文、预览记录，批量归档或恢复。归档保留原生历史 |
-| 侧栏 → **实时** | 接入共享的 Codex App Server，连接正在运行的线程并接收输出。见[终端、账号、插件和待办](docs/codex-terminal.md) |
-| 对话区和输入框 | 查看流式回复、工具结果和审批，选择模型、思考档位和模式，发送、转向、排队或停止。用 `@` 引用文件，回形针上传附件，`/` 查找命令 |
-| 详情 → **子代理** | 创建子任务、查看输出、追加指令或中止。本机子任务需要独立 Codex、内建只读或工作区沙箱及人工审批。更改权限前请结束本机子任务 |
-| 详情 → **待办** | 查看会话实际报告的任务、状态和历史 |
-| 输入框 → **提示词库** | `/prompts` 管理工作台提示词。`/presets` 查看、编辑和删除 [Codex 终端的 0 到 9 号预设](docs/codex-terminal.md#终端预设)，可手动插入草稿 |
-| 输入框下方与 **概览** | 查看上下文、缓存和用量，预览或设置模型压缩阈值。统计内容取决于模型与 CLI 的回执 |
-| 会话标题栏 | 新建分支、复制会话、重命名、归档，或在可用时交回本机 CLI |
+| `/pwd`, `/permissions`, `/profiles` | Current directory, file access, command approvals and permission profiles |
+| `/goal`, `/review` | Goal controls and a review request |
+| `/init`, `/recap` | Project instructions or a recap request to inspect in the draft before sending |
+| `/memories` | Memory preferences and a confirmation step before reading the selected summary, which may include other projects |
+| `/btw`, `/side` | A [one-off model question](docs/thread-tools.md) about the latest completed turn, kept out of the main conversation |
+| `/remote`, `/rc`, `/voice` | Remote control status and available voices. These panels do not start remote access or audio capture |
+| `/export`, `/raw` | Markdown download or an editable copy of user and assistant text for copying, saving or system sharing |
 
-<details>
-<summary>手机深色界面与交互式内容示例</summary>
+### Git and code review
 
-<img src="docs/screenshots/mobile.png" width="320" alt="手机端的 Codex 账号界面">
-<img src="docs/screenshots/git-diff.png" width="320" alt="手机端按文件查看 Git 已暂存和未暂存的差异">
+Open `/diff` and select a file. If you staged a change and then edited the same file again, inspect both patches separately. Untracked files may contain private data. The turn diff below shows what Codex reported, even if local Git inspection is unavailable.
 
-截图使用隔离的测试配置、真实 Codex CLI 和本机模拟模型响应。工作台支持文件交付、[交互表单](docs/genui-examples.json)、[关系图](docs/genui-relations.json) 和[练习](docs/genui-practice.json)。受保护的实例还可打开本机开发服务预览。
+Use `/worktree` or `/cd` to open another directory, browse its history or continue a copy of the conversation there. The original thread keeps its directory and draft. On supported local Linux repositories you can create a detached worktree at the current commit. Uncommitted edits stay behind. Create a branch in Git before keeping new commits. Use `/add-dir` to manage additional writable directories. See [Git worktrees and workspace boundaries](docs/git-worktrees.md).
 
-</details>
+[Contents](#contents)
 
-## 配置与限制
+## Accounts and models
 
-- `/quit` 和 `/exit` 在确认后关闭当前空闲会话，保留历史。永久删除可能连带删除其他记录，网页提供[归档和恢复](docs/codex-terminal.md#归档与恢复)。
-- `/feedback` 和 `/debug` 在前台本机生成最多 12 MiB 的 ZIP，不自动上传。默认只附带说明和诊断信息。勾选日志后可能包含完整会话、其他线程、路径和工具结果，请在发送给任何人前检查。
-- 默认启动独立的 `codex app-server`。需要和 TUI 共享运行中会话时，在本机使用[受保护的 Unix 套接字](docs/codex-terminal.md)。独立运行的其他终端无法实时接入。
-- 登录、退出、工作区切换和会话插件开关要求本机直连独立服务。账号切换受 [Codex 0.180.0 工作区接口](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/src/request_processors/account_processor/workspace_switching.rs) 限制。不同账号请先退出再登录。新配置也会影响使用同一 `CODEX_HOME` 的 CLI。
-- 额度和套餐以原生服务实际返回为准。API 密钥继续交给本机 CLI 配置。`/account`、`/review`、`/goal`、`/permissions`、`/skills`、`/mcp` 和 `/plugins` 可直接打开对应界面。
-- `/pwd` 查看工作目录，`/clear` 新建空白会话并保留历史。`/theme` 设置网页外观与语言，`/keybindings` 查看网页快捷键。[Codex 0.180.0 已弃用回复风格设置](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md#deprecated-thread-personality-setting)，可在 `/prompts` 中设置要自动附加的风格要求。
-- 停止独立会话后，点「退回的消息」可把确认已移出队列的文字追加到草稿。退回列表只保留在当前页面，刷新前请处理，图片需重新附加。共享连接停止时保留原生队列。
-- 工作台状态默认保存在 `~/.codex-web`，可通过 `CODEX_WEB_DATA` 改写。CLI 的配置和历史优先取 `CODEX_WEB_CLI_AGENT_DIR`，随后为 `CODEX_HOME`，最后为 `~/.codex`。工作台访问密码与模型账号分别管理。
-- 默认只监听本机。获准访问的人可以操作工作目录并调用本机工具。远程访问前请配置[密码和 HTTPS](packaging/npm/README.md#访问保护)。不要把未受保护的服务直接暴露到网络。
+Open `/account` to see masked login details, plan, usage windows and credits when available. On a direct local standalone connection you can start or cancel a ChatGPT browser or device-code login, sign out and switch eligible workspaces under the current account. Finish active turns, approvals and queues before switching. The change affects terminals using the same Codex profile. Manage API keys in Codex itself.
 
-### 可选的外部代理
+Choose the model, reasoning effort and mode beside the composer. Inspect the current provider and default in `/providers`. Switching between eligible configured gateways changes the default for **new sessions**. Check the destination before confirming, since prompts and tool results will go there.
 
-未配置 ACP 时可使用本机子任务。只在信任相应程序时，将 `CODEX_WEB_ACP_MANIFEST` 设为私有 JSON 文件的绝对路径，使用实际程序路径及其 ACP 启动参数。
+| Command | Scope |
+| --- | --- |
+| `/debug-config` | Configuration layers in precedence order |
+| `/experimental` | Runtime features and supported process-wide switches that reset on restart |
+| `/hooks`, `/warnings` | Hook status, recent execution results and filtered native warnings |
+
+### Project instructions and context
+
+Use `/prompts` for reusable workbench instructions. Choose when to include enabled instructions, such as at session start, after compaction or on ordinary turns. Use `/presets` for the separate Codex terminal slots 0–9. Inserting a preset prepares a draft. Saving or deleting a slot updates `tui.presets` in the shared user configuration.
+
+Open the overview for context usage, cache statistics and model compaction thresholds. Available metrics depend on the provider. For an existing Claude Code or Cursor project, open `/import` at the Git root. Review source and destination files before accepting a whole category. Existing targets block that category. If an import stops midway, inspect the files before retrying.
+
+## Plugins and Pi compatibility
+
+Use a direct connection on the host to a standalone foreground instance for plugin management. Finish pending work before editing shared settings. See [native account, plugin and MCP controls](docs/codex-terminal.md) for detailed eligibility checks.
+
+| Command | Workflow |
+| --- | --- |
+| `/skills` | Search loaded skills, add a reference to a draft or change a verified skill's configuration. Start a fresh thread to pick up changes |
+| `/marketplace` | Inspect a local project marketplace and register its directory. Registration and plugin installation are separate steps |
+| `/plugins`, `/apps` | Inspect sources, skills, hooks and app access. Install or remove eligible local plugins. A thread-level disable switch cannot revoke existing access |
+| `/mcp` | Inspect servers and tools, reload connections, authorize supported same-origin services or preview a single eligible local text resource up to 32 KiB |
+
+### Using Pi resources
+
+1. Open **Extensions** or enter `/pi-plugins` or `/plugin-bridge`. The [Pi bridge](docs/plugin-bridge.md) reads installed resources from the selected Pi user profile.
+2. Preview a skill or fill in a template's arguments. Append the result to your draft for a single use. Nothing is sent automatically.
+3. For repeated use, select up to 24 resources, verify the names and endpoints, then start a new session in the same directory. Use the displayed names, for example `$pi-visitor` or `/pi-inspect "login form" regression`. Select resources again after reopening history.
+
+Manual-only skills retain that policy. The bridge supports text and selected references, templates and eligible unauthenticated HTTPS or loopback HTTP MCP services. Review tool visibility before enabling a service. Credentials, launch commands and Pi JavaScript or TypeScript extensions stay with Pi. Only load trusted resources, since text can influence tool calls and MCP services can receive data.
+
+## Parallel execution
+
+Open the subagent inspector, give a worker a specific question and review its output. Send additional instructions or stop an individual task there. A local worker requires standalone Codex with a built-in read-only or workspace sandbox and human approval. Finish local tasks before changing permissions.
+
+The workspace panel lists background terminals. The task list reflects actual `update_plan` calls. Choosing plan mode alone does not populate it.
+
+### External ACP agents
+
+For a trusted external agent, set `CODEX_WEB_ACP_MANIFEST` to the absolute path of a private JSON file. Replace the sample command and arguments with the agent's actual ACP invocation.
 
 ```json
 { "version": 1, "roles": { "external-demo": { "command": "/absolute/path/to/agent", "args": ["--acp"] } } }
 ```
 
-清单指定可在本机执行的程序。在工作台里选择已配置的后端、角色、模型和临时覆盖项。外部 ACP 程序有自己的权限和审批规则，请在启动前核对。子任务会独立消耗模型额度。
+Select the backend, role and model before dispatch. An ACP program runs on the host with its own permissions and approval rules. Subtasks can incur separate model charges.
 
-## 开发与验证
+## Development server previews
+
+With password protection enabled, ask Codex to share a running page such as `http://127.0.0.1:5173/settings` through `send_link`. The workstation makes the connection, so a phone can open the page through the authenticated workbench while the development server stays on loopback.
+
+### Origin grants and expiration
+
+A preview grants access to the **entire origin**, including writes. By default the host can reach private services as well as public sites. To limit previews, set a comma-separated list of loopback or private IPv4 HTTP origins before startup:
+
+```sh
+export CODEX_WEB_LINK_ORIGINS='http://127.0.0.1:5173,http://192.168.1.20:8080'
+```
+
+Links last 30 minutes. First access and explicit renewal restart that interval up to eight hours from creation. Revoke a link or restart the workbench to remove access without stopping the upstream server.
+
+## Files and interactive results
+
+Uploaded files go under `.omo_web/attach_file/` inside the workspace. Exclude that directory from Git if inputs are private. Ask Codex to return a generated report with `send_file`. A thread created in another client may lack the Web tools. Start a new standalone Web session if needed.
+
+### GenUI
+
+Ask for a `render_genui` result to explore measurements, review a diagram or complete a form in the conversation. See the example payloads for [interactive forms](docs/genui-examples.json), [relationships](docs/genui-relations.json), [diagrams](docs/genui-diagrams.json) and [practice exercises](docs/genui-practice.json).
+
+## Mobile layout and appearance
+
+Open `/theme` for light and dark appearance, language and motion preferences. Use `/pi-plugins` to preview a [Pi theme](docs/pi-palettes.md) and apply its converted palette to this browser. Use `/keybindings` for shortcuts and [`/title` or `/statusline`](docs/status-display.md) to choose visible fields. Project and session names stay out of the tab title by default.
+
+<p align="center">
+  <img src="docs/screenshots/mobile.png" width="320" alt="Codex account on a phone in dark mode">
+  <img src="docs/screenshots/git-diff.png" width="320" alt="Staged and unstaged changes for one file on a phone">
+</p>
+
+The screenshots use an isolated profile, the real Codex CLI and simulated model responses on loopback.
+
+[Contents](#contents)
+
+## Deployment
+
+The default listener is loopback only. Anyone with access can read conversations and operate local tools. Set a password and use HTTPS before connecting remotely. The browser password is independent of the Codex account.
+
+### Direct HTTPS
+
+In the installed launcher, select the network interface, configure a password and generate a certificate with OpenSSL 1.1.1 or later. To supply an existing certificate instead, replace the example interface address, hostname and paths below. The certificate must cover the hostname and the origin must match the fixed port.
+
+```sh
+codex-web password-file "$HOME/.codex-web-password"
+export CODEX_WEB_PASSWORD_FILE="$HOME/.codex-web-password"
+export CODEX_WEB_HOST=192.168.1.20
+export CODEX_WEB_PORT=4318
+export CODEX_WEB_ORIGIN=https://web.example.com:4318
+export CODEX_WEB_TLS_CERT="$HOME/certs/fullchain.pem"
+export CODEX_WEB_TLS_KEY="$HOME/certs/privkey.pem"
+codex-web serve
+```
+
+### Reverse proxy
+
+For TLS termination on the same machine, start in a fresh shell with a private password file and the external HTTPS origin. Preserve the incoming `Host` header and stream server-sent events without buffering.
+
+```sh
+CODEX_WEB_PASSWORD_FILE="$HOME/.codex-web-password" \
+  CODEX_WEB_PROXY_ORIGIN=https://web.example.com codex-web serve
+```
+
+### Service lifecycle
+
+Save launcher settings and stop the foreground instance before registering a user service. Linux uses user systemd and Windows uses Task Scheduler. The service rereads saved settings at startup.
+
+```sh
+codex-web service register
+codex-web service status
+```
+
+Use `start`, `stop` or `restart` as needed. Run `codex-web service unregister` before `npm uninstall --global codex-web`. User data remains in place.
+
+### Configuration reference
+
+| Variable | Purpose |
+| --- | --- |
+| `CODEX_WEB_BIN` | Codex executable or JavaScript entry. Defaults to `codex` on PATH |
+| `CODEX_WEB_DATA` | Workbench state, default `~/.codex-web` |
+| `CODEX_WEB_CLI_AGENT_DIR` | Native profile, falling back to `CODEX_HOME` and then `~/.codex` |
+| `CODEX_WEB_WORKSPACES` | Existing directories separated by `:` on Linux/macOS or `;` on Windows |
+| `CODEX_WEB_APP_SERVER_SOCKET` | Absolute path to a shared private Unix socket, without a scheme |
+| `CODEX_WEB_ACP_MANIFEST` | Trusted external agent definitions |
+| `CODEX_WEB_LANG` | Launcher and service language, `en` or `zh-CN` |
+| `CODEX_WEB_HOST`, `CODEX_WEB_PORT` | Default `127.0.0.1:4318`. Port 0 selects a free HTTP port |
+| `CODEX_WEB_PASSWORD_FILE` | Private browser password file |
+| `CODEX_WEB_ORIGIN`, `CODEX_WEB_TLS_CERT`, `CODEX_WEB_TLS_KEY` | Direct HTTPS origin and PEM files |
+| `CODEX_WEB_PROXY_ORIGIN` | External HTTPS origin without a path or trailing slash |
+| `CODEX_WEB_LINK_ORIGINS` | Optional preview allowlist |
+
+## Development
+
+### Source map
+
+| Location | Responsibility |
+| --- | --- |
+| [src/main.ts](src/main.ts) and [src/server.ts](src/server.ts) | Startup, workspace access, HTTP routes and event delivery |
+| [src/provider/](src/provider/) | Codex App Server transport, threads, account and native controls |
+| [src/web/](src/web/) and [public/](public/) | Browser client, layout and [design conventions](DESIGN.md) |
+| [src/plugin-bridge.ts](src/plugin-bridge.ts) | Pi resource review and session setup |
+| [native/](native/) | File delivery and GenUI validation |
+| [packaging/npm/](packaging/npm/) | Launcher, password setup and user services |
+
+### HTTP and events
+
+The browser reads `/api/bootstrap`, lists sessions at `/api/sessions` and receives updates over the `/api/events` server-sent event stream. The server connects to Codex over standard I/O or the configured private socket. Keep that socket private even behind an authenticated proxy.
+
+### Checks and packaging
 
 ```sh
 bun run check
 bun run verify:native
 bun run test
 bun run npm:pack
+(cd dist && sha256sum -c *.sha256)
+(cd dist/npm && sha256sum -c *.sha256)
 ```
 
-- `check` 运行 TypeScript 检查。`verify:native` 检查 CLI、HTTP 和浏览器集成。`test` 先构建前端，再运行全套测试。真实 CLI、浏览器和特定操作系统的用例需要相应环境。见[验证说明](docs/VERIFY.md)。
-- `npm:pack` 在 `dist/` 和 `dist/npm/` 输出可独立运行的归档、离线安装包和 SHA-256 校验文件。命令不会发布到 npm。安装后可运行 `codex-web tui`。
+The native checks cover the provider, HTTP and browser integration. The full suite rebuilds the client. Browser, platform, installed-package and TLS tests have [additional requirements](docs/VERIFY.md). Real CLI integration tests use temporary projects and a local model endpoint. Packaging creates local files without publishing them.
 
-设计和交互约定见 [DESIGN.md](DESIGN.md)。本项目基于 OmO Web 的 MIT 许可代码，保留原作者声明，见 [LICENSE](LICENSE)。
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Browser assets are missing or stale | Run `bun run build` in the checkout and reload. For a packaged build, verify and extract the whole archive |
+| A terminal thread is missing | Verify the shared socket, profile, workspace and loaded thread. A standalone terminal has no live connection to join |
+| Plugin or account controls are unavailable | Open the foreground standalone server directly on the host. Finish pending turns, approvals and queues |
+| No preview card appears | Check password protection, the origin allowlist and whether this thread was created with Web tools |
+| A setting appears unchanged | Inspect `/debug-config` for precedence, refresh native state and try a new session before repeating a write |
+
+Use `/feedback` or `/debug` on a local foreground instance to create a diagnostic ZIP of up to 12 MiB. Nothing uploads automatically. Optional logs may include other conversations, paths and tool results. Inspect the archive before sharing it.
+
+Based on OmO Web. Distributed under the [MIT license](LICENSE) with the original attribution retained.
