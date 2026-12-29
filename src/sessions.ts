@@ -126,7 +126,7 @@ export class Sessions {
   readonly #releasing = new Set<SessionKey>();
   readonly #closing = new Map<SessionKey, { live: LiveSession; ended: boolean }>();
   readonly #actionWrites = new Map<LiveSession, Map<Promise<WireObject>, string>>();
-  readonly #extensionCommands = new Map<SessionKey, { live: LiveSession; receipt?: ExtensionReceiptWindow }>();
+  readonly #extensionCommands = new Map<SessionKey, { live: LiveSession; receipt?: ExtensionReceiptWindow; launches?: number }>();
   readonly #uncertainInput = new WeakSet<LiveSession>();
   readonly #modelWrites = new Set<SessionKey>();
   readonly #treeCursors = new TreeCursors();
@@ -1030,9 +1030,15 @@ export class Sessions {
     const live = this.#binding(id);
     const { name, data, write, project } = operation;
     const busy = () => new WebError(409, "session_busy", "等当前操作结束后再试。");
-    if (this.#extensionCommands.has(id) || (write && (live.running || this.#actionWrites.has(live) ||
-        this.#modelWrites.has(id) || this.#uncertainInput.has(live)))) throw busy();
-    if (write) this.#extensionCommands.set(id, { live });
+    // The orchestrator serializes acceptance and deduplicates launches. Other writes stay exclusive until all replies arrive.
+    const launch = name === WEB_ACP_RPC && data.surface === "agent";
+    const active = this.#extensionCommands.get(id);
+    if (active && (!launch || active.live !== live || !active.launches || active.launches >= 8)) throw busy();
+    if (write && (live.running || this.#actionWrites.has(live) ||
+        this.#modelWrites.has(id) || this.#uncertainInput.has(live))) throw busy();
+    const reservation = active ?? { live, launches: 0 };
+    if (launch) reservation.launches = (reservation.launches ?? 0) + 1;
+    if (write) this.#extensionCommands.set(id, reservation);
     try {
       const before = await boundNativeState(scope);
       if ("status" in before || !scope.isCurrent()) throw sessionChanged();
@@ -1058,7 +1064,7 @@ export class Sessions {
       if (await sameBinding(scope) || !scope.isCurrent()) throw sessionChanged();
       return project(response);
     } finally {
-      if (write) this.#extensionCommands.delete(id);
+      if (write && (!reservation.launches || --reservation.launches === 0)) this.#extensionCommands.delete(id);
     }
   }
 

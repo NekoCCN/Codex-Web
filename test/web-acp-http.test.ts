@@ -86,6 +86,20 @@ test("native task dispatch survives HTTP and invalid native model pins never rea
   });
 });
 
+test("one idle parent admits simultaneous agent launches without dropping the second request", async () => {
+  await withSession("acp-ready", async (post, log) => {
+    const requests = ["first", "second", "third"].map(prompt => ({
+      surface: "agent", input: { requestId: crypto.randomUUID(), source: "native", prompt },
+    }));
+    const replies = await Promise.all(requests.map(request => post(request)));
+    expect(replies.map(reply => reply.status)).toEqual([200, 200, 200]);
+    const calls = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line))
+      .filter(row => row.name === "omo.web.acp");
+    expect(calls.map(row => row.data.input.requestId).sort()).toEqual(requests.map(row => row.input.requestId).sort());
+    expect((await post({ surface: "backends", input: { action: "list" } })).status).toBe(200);
+  });
+});
+
 test("Extra mode reads use the owning Native RPC without routing through the command catalogue", async () => {
   await withSession("acp-ready", async (post, log) => {
     const request = { surface: "mode", input: {} };
