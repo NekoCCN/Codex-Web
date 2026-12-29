@@ -615,6 +615,7 @@ test("live task previews mask quoted credentials and partial keys before they fi
   expect(text('{"accessToken":"one \\"two\\" three","ok":true}')).toBe('{"accessToken":[已隐藏],"ok":true}');
   expect(text('echo "{\\"client_secret\\":\\"one two\\"}" and done')).toBe('echo "{\\"client_secret\\":[已隐藏]}" and done');
   expect(text("curl --api-key 'first last' --verbose")).toBe("curl --api-key [已隐藏] --verbose");
+  expect(text('password="' + "x".repeat(512_000))).toBe("password=[已隐藏]");
   expect(text("token count: 7 · secret label · file: notes.md")).toBe("token count: 7 · secret label · file: notes.md");
 });
 

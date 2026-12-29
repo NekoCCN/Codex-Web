@@ -38,8 +38,8 @@ const apiToken = /\b(?:(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{12,}|AKIA
 const partialToken = /\b(?:(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]+|AKIA[0-9A-Z]+)$/u;
 const assignment = /(?:\b|(?<=_))(?:authorization|bearer|(?:api|private)[_ -]?key|password|passwd|(?:(?:access|refresh|api|auth|id)[_ -]?)?token|(?:client[_ -]?)?secret)(?:\\?["'`])?[ \t]*[:=][ \t]*/u;
 const secretFlag = /--(?:api-key|password|passwd|(?:access-)?token|(?:client-)?secret)[ \t]+/u;
-const secretValue = /(?:(?:Bearer|Basic)[ \t]+)?(?:\\"[^\r\n]*?(?:\\"|(?=\r?\n|$))|(?<q>["'`])(?:\\[^\r\n]|(?!\k<q>)[^\\\r\n])*(?:\k<q>|\\?(?=\r?\n|$))|[^\s"'`]+)/u;
-const credential = new RegExp("(" + assignment.source + "|" + secretFlag.source + ")" + secretValue.source, "giu");
+const valueStart = /(?:(?:Bearer|Basic)[ \t]+)?(\\"|["'`]|[^\s"'`]+)/u;
+const credential = new RegExp("(" + assignment.source + "|" + secretFlag.source + ")" + valueStart.source, "giu");
 const quotedPath = /(["'`])((?:~?\/|[A-Za-z]:[\\/]|\\\\|local:\/\/)[^\r\n]*?)\1/gu;
 const homePath = /(?<=[\s"'`(=]|^)~\/[^\s"'`)\]}<>|,;]*/gu;
 const absPath = /(?<=[\s"'`(=]|^)\/[^\s"'`)\]}<>|,;]+/gu;
@@ -58,8 +58,24 @@ export const clean = (value: string) =>
   stripVTControlCharacters(value).replace(/[\p{Cf}\p{Cs}]|[^\S\r\n\t ]/gu, "").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/gu, "");
 
 export function redactCredentials(value: string) {
-  return value.replace(privateKey, hidden).replace(credential, "$1" + hidden)
-    .replace(bearerToken, "$1 " + hidden).replace(apiToken, hidden).replace(partialToken, hidden);
+  const source = value.replace(privateKey, hidden);
+  let offset = 0, masked = "", match;
+  while ((match = credential.exec(source))) {
+    masked += source.slice(offset, match.index) + match[1] + hidden;
+    const quote = match[2];
+    let end = credential.lastIndex;
+    // Scan escaped or unfinished quotes linearly. A repeated regex group can
+    // exhaust Bun's matching budget on long tool output and leave it unmasked.
+    if (/^(?:\\"|["'`])$/u.test(quote)) {
+      while (end < source.length && source[end] !== "\n" && source[end] !== "\r") {
+        if (source.startsWith(quote, end)) { end += quote.length; break; }
+        if (source[end] === "\\" && end + 1 < source.length && !/[\r\n]/u.test(source[end + 1])) end++;
+        end++;
+      }
+    }
+    offset = credential.lastIndex = end;
+  }
+  return (masked + source.slice(offset)).replace(bearerToken, "$1 " + hidden).replace(apiToken, hidden).replace(partialToken, hidden);
 }
 
 export function redactInline(value: string) {
