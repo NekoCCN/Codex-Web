@@ -126,7 +126,7 @@ export class Provider {
               config: { ...overrides.config, ...Object.fromEntries(Object.entries(plugins.servers)
                 .map(([name, server]) => ["mcp_servers." + name + ".url", server.url])) },
             }),
-            ...(child && { sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user" }),
+            ...(child && { runtimeWorkspaceRoots: [cwd], sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user" }),
             ...(!child && this.#tools.size ? { dynamicTools: toolSpecs(this.#tools) } : {}) }, 60_000);
       const thread = checkThread(started.thread, cwd, existing);
       if (this.#byThread.has(thread.id)) throw busy();

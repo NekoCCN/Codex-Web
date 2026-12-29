@@ -243,13 +243,15 @@ export class Session {
     const mode = s.collaborationMode === undefined ? "default" : record(s.collaborationMode).mode;
     const parsed = providerSettings.safeParse({ mode, sandbox: policy.type, approvalPolicy: s.approvalPolicy });
     const profile = record(s.activePermissionProfile);
+    // Codex can include profile tool directories even in read-only mode. Never pass those roots to a child.
+    const { roots, sandbox } = nativeWorkspaceRoots(this.cwd, s, this.route, this.#settingsVersion);
     // A legacy sandbox projection cannot reproduce custom profiles or remote environments.
     if (!parsed.success || !mode || !policy.type || !s.approvalPolicy || !disabled || this.#rpc.socket ||
-        s.approvalsReviewer !== "user" || !isDeepStrictEqual(s.runtimeWorkspaceRoots, [this.cwd]) ||
+        s.approvalsReviewer !== "user" || this.#addedRoots || !isDeepStrictEqual(s.runtimeWorkspaceRoots, roots) ||
+        (roots.length > 1 && (this.child || sandbox === "unsupported")) ||
         (s.activePermissionProfile !== null && (profile.extends !== null ||
           profile.id !== (policy.type === "readOnly" ? ":read-only" : ":workspace"))) ||
-        (s.environments !== undefined && !isDeepStrictEqual(s.environments,
-          [{ environmentId: "local", cwd: this.cwd, runtimeWorkspaceRoots: [this.cwd] }]))) throw invalidReply();
+        (s.environments !== undefined && !isDeepStrictEqual(s.environments, localEnvironment(this.cwd, roots)))) throw invalidReply();
     if (this.child && !isDeepStrictEqual(policy, settingsUpdate(parsed.data, s).sandboxPolicy)) throw invalidReply();
     return { ...parsed.data, disabledPluginIds: [...disabled].sort() };
   }

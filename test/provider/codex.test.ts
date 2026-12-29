@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { stat } from "node:fs/promises";
+import { appendFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { array, record, type WireObject } from "../../src/protocol.ts";
 import { inputText } from "../../src/provider/projection.ts";
@@ -53,6 +53,28 @@ native("Handshake, native session identity, empty restart, ephemeral isolation a
   expect(resumed.sessionId).not.toBe(s.sessionId);
   expect(f.requests).toHaveLength(0);
 });
+
+for (const [mode, sandbox] of [["read-only", "readOnly"], ["workspace-write", "workspaceWrite"]]) {
+  test.skipIf(!Bun.which("codex"))(`A ${mode} child stays in its project when the parent profile adds a tool directory`, async () => {
+    const f = await loopback();
+    try {
+      const extra = join(f.root, "tmp");
+      await appendFile(join(f.profile, "config.toml"), `\n[sandbox_workspace_write]\nwritable_roots = [${JSON.stringify(extra)}]\n`);
+      f.command.push("-c", `sandbox_mode="${mode}"`);
+      const parent = await f.open();
+      const roots = () => parent.request("get_workspace_roots", { directLocal: true });
+      expect(await roots()).toMatchObject({ sandbox, roots: [f.cwd, extra] });
+      const permissions = await parent.request("get_child_permissions");
+      expect(permissions).toEqual({ mode: "default", sandbox, approvalPolicy: "on-request", disabledPluginIds: [] });
+      const child = await f.open({ isChild: true });
+      expect(await child.request("inherit_permissions", { permissions })).toEqual(permissions);
+      expect(await child.request("get_child_permissions")).toEqual(permissions);
+      expect(await roots()).toMatchObject({ sandbox, roots: [f.cwd, extra] });
+      await send(f, child, "Check the isolated child.");
+      expect(f.requests).toHaveLength(1);
+    } finally { await f.close(); }
+  }, 25_000);
+}
 
 native("Codex skills, hooks, MCP status and effective settings stay scoped to each native thread", async (f, s) => {
   const other = await f.open({ isChild: true });
