@@ -6,9 +6,9 @@ import { name, version } from "../package.json";
 import manifest from "../packaging/npm/manifest.json";
 
 const id = `${name}-${version}`;
-if (!manifest.private || manifest.name !== name || Object.keys(manifest.bin).length !== 1 ||
+if (Object.hasOwn(manifest, "private") || manifest.name !== name || Object.keys(manifest.bin).length !== 1 ||
     !Object.hasOwn(manifest.bin, name) || Object.values(manifest.bin)[0] !== `bin/${name}.js`) {
-  throw new Error("Expected the private npm manifest and bin to match the project name.");
+  throw new Error("Expected a public npm package with a matching name and executable.");
 }
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = join(root, "dist", "npm");

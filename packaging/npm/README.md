@@ -2,12 +2,10 @@
 
 本地浏览器工作台，连接这台电脑上的 Codex CLI。需要 [Bun](https://bun.com/docs/installation) 1.3+ 和 Node.js 18+。先安装 [Codex CLI](https://developers.openai.com/codex/cli/)，运行 `codex --version` 和 `codex login status` 检查状态。需要登录时执行 `codex login`。
 
-## 本地安装
-
-在源码目录运行 `bun run npm:pack`。进入 `dist/npm` 或存放已核验安装包的目录，执行以下命令。安装包为私有包，仅使用本地文件。
+## 安装与启动
 
 ```sh
-npm install --global --offline --ignore-scripts ./codex-web-0.1.0.tgz
+npm install -g codex-web
 codex-web --version
 codex-web --help
 ```
@@ -18,6 +16,15 @@ codex-web --help
 - `codex-web serve` 直接在前台运行，只读启动环境。没有交互终端时，裸命令也使用这一模式。
 - `codex-web service --help` 查看后台服务命令。Linux 使用用户级 systemd，Windows 使用当前用户的计划任务。先停止同端口的前台实例，再运行 `codex-web service register` 注册并启动。可以用 `status`、`start`、`stop`、`restart` 和 `unregister` 管理。后台服务在启动时重新读取已保存的设置。更新后若安装路径不变，重启服务即可。
 - 卸载前先注销已注册的服务，然后执行 `npm uninstall --global codex-web`。用户数据独立保留。
+
+## 离线安装
+
+在已安装依赖的源码目录运行 `bun run npm:pack`。将 `dist/npm` 中的安装包和校验文件复制到目标机器。在该目录下执行以下 Linux 命令。
+
+```sh
+sha256sum -c codex-web-0.1.0.tgz.sha256 &&
+  npm install --global --offline --ignore-scripts ./codex-web-0.1.0.tgz
+```
 
 ## 运行设置
 
@@ -38,4 +45,4 @@ codex-web --help
 
 可通过启动器生成自签名证书（需要 OpenSSL 1.1.1+），或同时配置 `CODEX_WEB_ORIGIN`、`CODEX_WEB_TLS_CERT`、`CODEX_WEB_TLS_KEY`。反向代理终止 HTTPS 时设置 `CODEX_WEB_PROXY_ORIGIN` 为完整公网来源，例如 `https://web.example.com`，并保留浏览器发送的 Host。明文 HTTP 无法保护密码或会话内容。能访问未设密码实例的人可以读取会话、访问工作目录并使用本机工具。
 
-[项目主页](https://github.com/NekoCCN/Codex-Web) · MIT 许可
+[项目主页](https://github.com/NekoCCN/Codex-Web) · [English](https://github.com/NekoCCN/Codex-Web#installation) · MIT 许可
