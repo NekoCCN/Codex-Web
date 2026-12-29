@@ -226,6 +226,24 @@ export function recapTool(name: string, args: unknown): ToolRecap {
       const scope = scopes.length === 1 ? str(scopes[0]) : "";
       return { kind: "context", label: "Ctx Purge", operation: tr("清除上下文", "Clear context"), facts: scope ? [[tr("清除范围", "Scope"), scope]] : undefined };
     }
+    case "subagent": {
+      const agent = { kind: "agent", label: "Agent" } as const;
+      const backend = typeof input.backend === "string" && /^external-[a-z0-9][a-z0-9-]{0,69}$/u.test(input.backend) &&
+        !secretPrefix.test(input.backend.slice("external-".length)) ? input.backend : undefined;
+      switch (input.action) {
+        case "list": return { ...agent, operation: tr("查看子代理", "List subagents") };
+        case "models": return { ...agent, operation: tr("查看模型", "List models"), target: backend };
+        case "output": return { ...agent, operation: tr("查看任务", "View task") };
+        case "cancel": return { ...agent, operation: tr("取消任务", "Cancel task") };
+        case "spawn": case undefined: break;
+        default: return agent;
+      }
+      const route = input.category === undefined && input.subagent_type === undefined
+        ? input.backend === undefined || input.backend === "native" ? tr("本机", "Local") : backend
+        : input.backend === undefined ? taskRoute(input.category, input.subagent_type) : undefined;
+      const routing = route ? [route, input.run_in_background === true ? tr("后台", "Background") : tr("前台", "Foreground")] : undefined;
+      return { ...agent, operation: tr("派发任务", "Dispatch tasks"), agentRouting: routing, preview: routing?.join(" · ") };
+    }
     case "task": {
       const batch = taskBatch(input);
       const dispatchRoutes = batch?.map(task => task.route);

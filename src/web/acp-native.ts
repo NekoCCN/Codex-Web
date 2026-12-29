@@ -1,7 +1,7 @@
 // allow: SIZE_OK — contextual inspector lifecycles and native dispatch share one bounded ACP transport.
 import { newClientMessageId, sessionPath } from "./api.ts";
 import { catalogue, createAcpBackends, manifestRows, type AcpAvailability, type AcpBackend } from "./acp-backends.ts";
-import { canBrowseAcp, createAcpRoutes, groupName, nativeModel, nativeModelChoices, routeFrom, routeKey } from "./acp-routes.ts";
+import { canBrowseAcp, createAcpRoutes, followBackend, groupName, nativeModel, nativeModelChoices, routeFrom, routeKey } from "./acp-routes.ts";
 import { button, byId, el, field, notice, object, option, str, type Wire } from "./dom.ts";
 import { tr } from "./locale.ts";
 
@@ -66,7 +66,6 @@ const errors = new Map([
 ]);
 const deadline = 40_000;
 const maxPrompt = 8_000;
-const adapterDefault = tr("适配器默认", "Adapter default");
 const outcomeUnknown = tr("启动结果未确认。请先检查运行记录。", "Start not confirmed. Check running activity first.");
 
 function isRead(surface: Surface, input: Wire) {
@@ -219,9 +218,9 @@ export function mountAcpNative(options: AcpMountOptions) {
 }
 
 type NativeRoute = ReturnType<typeof routeFrom>;
-type RunTarget = { readonly revision?: string; readonly key: string; readonly role: string; readonly backend: string; readonly label: string; readonly defaultModel?: string;
+type RunTarget = { readonly revision?: string; readonly key: string; readonly role?: string; readonly backend: string; readonly label: string; readonly defaultModel?: string;
   readonly native?: NativeRoute; readonly kind?: "agent" | "category" };
-type Roster = { readonly backends: readonly AcpBackend[]; readonly routes: readonly NativeRoute[] };
+type Roster = { readonly local: boolean; readonly backends: readonly AcpBackend[]; readonly routes: readonly NativeRoute[] };
 
 function nativeTargets({ backends, routes }: Roster): readonly RunTarget[] {
   const known = new Map(backends.map(row => [row.role, row]));
@@ -240,13 +239,15 @@ function nativeTargets({ backends, routes }: Roster): readonly RunTarget[] {
   });
 }
 
-const externalTarget = (row: AcpBackend): RunTarget => ({ key: row.role, role: row.role, backend: row.role, label: row.role, revision: row.revision });
+const externalTarget = (row: AcpBackend): RunTarget => ({ key: row.role, role: row.role, backend: row.role,
+  label: row.role, defaultModel: row.managedModel ?? undefined, revision: row.revision });
 function revisionOf(target: RunTarget) {
   const revision = target.native?.revision ?? target.revision;
   return revision ? { revision } : {};
 }
 const dispatchSelection = (target: RunTarget, model: string) =>
-  ({ role: target.role, ...revisionOf(target), ...(target.kind ? { kind: target.kind } : {}), ...(model ? { model } : {}),
+  ({ ...(target.role ? { role: target.role } : { source: "native" }), ...revisionOf(target),
+    ...(target.kind ? { kind: target.kind } : {}), ...(model ? { model } : {}),
     ...(target.native ? { source: target.native.binding ? "acp" : "native" } : {}) });
 
 function directory(host: HTMLElement, api: Port, render: (rows: Roster, content: HTMLElement) => Region | undefined): Region {
@@ -292,7 +293,7 @@ function directory(host: HTMLElement, api: Port, render: (rows: Roster, content:
       }
       if (!api.live() || controller.signal.aborted) return;
       report(feedback, routeIssue);
-      region = render({ backends, routes }, content);
+      region = render({ local: Array.isArray(data.routes), backends, routes }, content);
       region?.sync();
     } catch (error) {
       if (!api.live() || controller.signal.aborted) return;
@@ -323,8 +324,9 @@ function modelField(api: Port, id: string) {
     ready = false;
     target = next;
     const defaultLabel = !next ? tr("先选择路由", "Choose a route first")
+      : !next.role ? tr("跟随父会话", "Follows parent")
       : next.native && !next.native.binding ? tr(`继承 · ${nativeModel(next.native)}`, `Inherit · ${nativeModel(next.native)}`)
-      : next.defaultModel ? tr(`${next.defaultModel} · 已绑定`, `${next.defaultModel} · Bound default`) : adapterDefault;
+      : next.defaultModel ? tr(`${next.defaultModel} · 已绑定`, `${next.defaultModel} · Bound default`) : followBackend;
     select.replaceChildren(option(defaultLabel, ""));
     select.disabled = true;
     retry.hidden = true;
@@ -335,20 +337,23 @@ function modelField(api: Port, id: string) {
     report(message, tr("正在读取模型…", "Loading models…"));
     void (async () => {
       const native = next.native;
+      async function localModels() {
+        if (!api.live() || controller.signal.aborted) return;
+        ready = true;
+        const data = await api.readOptions(controller.signal);
+        if (!api.live() || controller.signal.aborted) return;
+        for (const [id, name] of nativeModelChoices(data)) select.append(option(name && name !== id ? `${name} · ${id}` : id, id));
+        select.disabled = select.options.length < 2;
+        report(message, select.disabled ? tr("没有其他模型。", "No other models.") : "");
+      }
+      if (!next.role) return localModels();
       if (native) {
         const saved = routeFrom(await api.request("routes", { action: "show", kind: native.kind,
           section: native.section, name: native.name }, controller.signal));
         if (routeKey(saved) !== next.key || saved.missing) throw new AcpFailure("unknown_route");
         if (!native.binding && !saved.binding && !saved.problem) {
           if (native.primary !== saved.primary) throw new AcpFailure("route_pending_restart");
-          if (!api.live() || controller.signal.aborted) return;
-          ready = true;
-          const data = await api.readOptions(controller.signal);
-          if (!api.live() || controller.signal.aborted) return;
-          for (const [id, name] of nativeModelChoices(data)) select.append(option(name && name !== id ? `${name} · ${id}` : id, id));
-          select.disabled = select.options.length < 2;
-          report(message, select.disabled ? tr("没有其他模型。", "No other models.") : "");
-          return;
+          return localModels();
         }
         if (saved.problem || !saved.binding) throw new AcpFailure("incompatible_route");
         if (saved.backendEnabled !== true) throw new AcpFailure("backend_disabled");
@@ -373,6 +378,9 @@ function modelField(api: Port, id: string) {
         retry.hidden = false;
         return;
       }
+      const reported = !next.defaultModel && group.report.selected;
+      const effort = native?.binding?.reasoning;
+      select.options[0]!.text = [defaultLabel, reported, effort].filter(Boolean).join(" · ");
       const models = new Map(group.writable ? group.models.filter(model => model.dispatchable &&
         !model.id.startsWith("acp:") && !model.id.startsWith("external-task/")).map(model => [model.id, model.label]) : []);
       for (const [model, label] of models) select.append(option(label === model ? model : `${label} · ${model}`, model));
@@ -390,7 +398,6 @@ function modelField(api: Port, id: string) {
 }
 
 type Submission = { readonly input: Wire; readonly lines: readonly string[] };
-const modelText = (model: string | undefined) => model || adapterDefault;
 function launchForm(host: HTMLElement, api: Port, surface: Dispatch, completed: (surface: Dispatch) => void,
   controls: readonly HTMLElement[], collect: () => Submission | string): Region {
   const form = el("form", "stack acp-launch"), body = el("fieldset", "stack stack--tight acp-fields");
@@ -503,7 +510,7 @@ function agentsRegion(host: HTMLElement, api: Port, completed: (surface: Dispatc
         const task = prompt.value.trim(), chosen = model.select.value;
         if (!validPrompt(task)) return tr("输入有效的任务说明。", "Enter a valid task prompt.");
         return { input: { ...dispatchSelection(row, chosen), prompt: task },
-          lines: [`${row.label} · ${modelText(chosen || row.defaultModel)}`, row.backend
+          lines: [`${row.label} · ${chosen || model.select.options[0]!.text}`, row.backend
             ? tr("外部 ACP 使用独立权限，可能写入工作目录或运行命令。", "External ACP uses separate permissions and may write files or run commands.")
             : tr("沿用当前会话的模式和权限。更改权限前请先结束本机子任务。", "Uses this session’s mode and permissions. Finish local subtasks before changing permissions.")] };
       });
@@ -520,9 +527,9 @@ function agentsRegion(host: HTMLElement, api: Port, completed: (surface: Dispatc
     function append(target: RunTarget, model: string | null, state: string, active = true) {
       const item = el("li", "acp-agent-row stack stack--tight"), head = el("div", "row row--between");
       const identity = el("div", "stack acp-agent-identity"), meta = el("div", "row small");
-      meta.append(el("span", target.native ? "acp-routes__badge" : `acp-state${active ? " is-enabled" : ""}`, state));
+      meta.append(el("span", target.native || !target.role ? "acp-routes__badge" : `acp-state${active ? " is-enabled" : ""}`, state));
       if (model) meta.append(el("code", "muted break", model));
-      identity.append(el("strong", "break", target.role), meta);
+      identity.append(el("strong", "break", target.role ?? target.label), meta);
       head.append(identity);
       if (active) {
         const launch = button(tr("运行", "Run"), () => {
@@ -530,7 +537,7 @@ function agentsRegion(host: HTMLElement, api: Port, completed: (surface: Dispatc
           if (launch.getAttribute("aria-expanded") === "true") closeSelected();
           else open(target, launch, item);
         }, "small");
-        const name = target.native ? `${target.role} (${groupName(target.native)})` : target.role;
+        const name = target.native ? `${target.role} (${groupName(target.native)})` : target.label;
         launch.setAttribute("aria-label", tr(`运行 ${name}`, `Run ${name}`));
         launch.setAttribute("aria-controls", detail.id);
         launch.setAttribute("aria-expanded", "false");
@@ -538,6 +545,7 @@ function agentsRegion(host: HTMLElement, api: Port, completed: (surface: Dispatc
       }
       item.append(head); roster.append(item);
     }
+    if (rows.local) append({ key: "local", backend: "", label: tr("本机子代理", "Local subagent") }, null, tr("无需角色", "No role needed"));
     for (const row of rows.backends) {
       const state = !row.enabled ? tr("已停用", "Disabled") : row.registered === false ? tr("未注册", "Not registered")
         : row.registered !== true ? tr("未报告注册状态", "Registration not reported") : tr("已启用", "Enabled");

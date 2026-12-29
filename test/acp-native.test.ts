@@ -8,7 +8,7 @@ const browserTest = test.skipIf(!chrome || typeof Bun.WebView !== "function");
 async function mount(width = 390, theme = "light", workbench?: Harness, locale = "en") {
   const targets = new Map(["agents", "categories"].map((section, index) => [section, {
     kind: "native", section, name: "reviewer", status: "ready", primary: "native/default", description: "Review changes",
-    acpBackendEnabled: true, acpBinding: { backend: index ? "external-category" : "external-fixture", model: null },
+    acpBackendEnabled: true, acpBinding: { backend: index ? "external-category" : "external-fixture", model: null, reasoning: "high" },
   }]));
   const [entry] = (await Bun.build({ entrypoints: ["./src/web/acp-native.ts"], target: "browser" })).outputs;
   if (!entry) throw new Error("Missing ACP browser entry");
@@ -57,6 +57,9 @@ async function mount(width = 390, theme = "light", workbench?: Harness, locale =
         catch (error) { return Response.json({ ok: false, code: error instanceof Error ? error.message : "invalid_arguments" }); }
       }
       if (request.params.id === "unsupported") return Response.json({ ok: false, code: "unsupported" });
+      if (request.params.id === "direct" && surface === "backends") return Response.json({ ok: true, result: {
+        manifestConfigured: false, agents: [], routes: [],
+      } });
       if (request.params.id === "unconfigured" && surface === "backends") return Response.json({ ok: true, result: { manifestConfigured: false, agents: [] } });
       if (surface === "routes") {
         if (request.params.id === "unconfigured") return Response.json({ ok: true, result: { routes: [
@@ -78,7 +81,7 @@ async function mount(width = 390, theme = "light", workbench?: Harness, locale =
       }
       if (surface === "agent") return Response.json({ ok: true, result: { accepted: true } });
       if (input.action === "models") return Response.json({ ok: true, result: {
-        role: input.role, enabled: true, supportsModelOverride: true,
+        role: input.role, enabled: true, supportsModelOverride: true, selected: "provider/current",
         status: request.params.id === "adapter-default" ? "unsupported" : "ready", models: [
           { id: input.role === "external-category" ? "category/precise" : "provider/precise", label: "Precise model",
             ref: `acp:${input.role}/${input.role === "external-category" ? "category/precise" : "provider/precise"}`, selectable: true },
@@ -157,6 +160,7 @@ browserTest("Agents browses routes and models while busy without saving or dispa
     const focus = document.activeElement.getBoundingClientRect(); return focus.top >= scroller.top && focus.bottom <= scroller.bottom; })()`)).toBe(true);
   await run(`document.querySelector('[aria-label="Run reviewer (Category)"]').click()`);
   await wait(`document.querySelector('#acp-agent-model option[value="category/precise"]')`);
+  expect(await run("document.querySelector('#acp-agent-model').selectedOptions[0].text")).toBe("Follow backend default · provider/current · high");
   await run("document.querySelector('#acp-agent-prompt').value = 'Preview this'; control('Review run').click(); control('Confirm run').click()");
   expect(await run("control('Confirm run').getAttribute('aria-disabled')")).toBe("true");
   expect(await run("[calls.filter(c => c.body.surface === 'agent' || c.body.input?.action === 'set'), document.querySelector('#prompt').value]"))
@@ -225,6 +229,34 @@ browserTest("fences receipts when the latest view no longer owns the request, an
   await wait("document.querySelector('#acp-agent-model option[value=\"provider/precise\"]')");
   await run("control('Review run').click(); window.stale = control('Confirm run'); openTab(); stale.click()");
   expect(await run("[calls.filter(c=>c.body.surface==='agent').length,document.querySelector('#acp-agent-directory').childElementCount]")).toEqual([0, 0]);
+});
+
+browserTest("local dispatch needs no role or ACP manifest, fences stale options and only sends a confirmed selection", async () => {
+  await using fixture = await mount(320, "dark");
+  const { run, wait, capture } = fixture;
+  const launch = `document.querySelector('[aria-label="Run Local subagent"]')`;
+  await run("openTab('agents','direct')");
+  await wait(launch);
+  await run(`window.holdOptions = true; ${launch}.click()`);
+  await wait("window.replyOptions");
+  await run("openTab('agents','unsupported'); replyOptions({ models: [{ provider: 'stale', id: 'old' }] })");
+  await wait("document.querySelector('#acp-agent-directory').innerText.includes('does not support ACP')");
+  expect(await run("calls.find(c => c.body.surface === 'options').signal.aborted")).toBe(true);
+  await run("openTab('agents','direct')");
+  await wait(launch);
+  await run(launch + ".click()");
+  await wait(`document.querySelector('#acp-agent-model option[value="native/vendor/override"]')`);
+  expect(await run("document.querySelector('#acp-agent-model').selectedOptions[0].text")).toContain("Follows parent");
+  await run("document.querySelector('#acp-agent-model').value='native/vendor/override'; document.querySelector('#acp-agent-prompt').value='Read the summary'; control('Review run').click()");
+  expect(await run("document.querySelector('.acp-review').innerText")).toContain("Finish local subtasks");
+  expect(await run("calls.filter(c=>c.body.surface==='agent')")).toHaveLength(0);
+  await capture("local-review");
+  await run("control('Confirm run').click()");
+  await wait("accepted.length === 1");
+  expect(await run("calls.at(-1).body")).toEqual({ surface: "agent", input: {
+    source: "native", model: "native/vendor/override", prompt: "Read the summary", requestId: expect.any(String),
+  } });
+  expect(await run("calls.filter(c=>c.body.surface==='backends' && c.body.input.action !== 'list')")).toHaveLength(0);
 });
 
 browserTest("ordinary Agents creates a category and edits a role only on explicit save", async () => {
@@ -326,7 +358,18 @@ browserTest("Chinese native and ACP panels use the correct project configuration
   await run("openTab('agents','standalone')");
   await wait("document.querySelector('#acp-agent-directory').innerText.includes('跟随父会话')");
   expect(await run("document.querySelector('#acp-agent-heading').innerText")).toBe("单次派发");
-  expect(await run("document.querySelector('#acp-agent-directory').innerText")).toContain("运行");
+  expect(await run("document.querySelector('#acp-agent-directory').innerText")).toContain("无需角色");
+  expect(await run(fits)).toBe(true);
+  await run(`document.querySelector('[aria-label="运行 本机子代理"]').click()`);
+  await wait(`document.querySelector('#acp-agent-model option[value="native/vendor/override"]')`);
+  await run("document.querySelector('#acp-agent-prompt').value='只读核对'; control('检查任务').click()");
   expect(await run(fits)).toBe(true);
   expect(h.prompts).toHaveLength(0);
+  await run("control('确认运行').click()");
+  await wait("accepted.length === 1");
+  await waitFor(() => h.prompts.length === 1);
+  expect(await run("calls.at(-1).body.input")).toEqual({ source: "native", prompt: "只读核对", requestId: expect.any(String) });
+  expect((await h.tasks())[0]?.effectiveModel).toMatchObject({ provider: "demo", modelId: "text" });
+  h.finish(0, "已核对");
+  await waitFor(async () => (await h.tasks())[0]?.status === "completed");
 });
