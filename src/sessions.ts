@@ -27,7 +27,7 @@ import { TreeCursors } from "./session-entry-pages.ts";
 import { branchBusy, loadBranchSource, loadSavedWebBranch, nativeBranchError, readBranchLeaf, SessionBranches, staleBranch } from "./session-branches.ts";
 import type { BranchOptions, BranchSelection, LoadedBranchSource, PreparedBranch } from "./session-branches.ts";
 import { StreamSpeed } from "./stream-speed.ts";
-import { jsonBytes, snapshotStateTooLarge, TranscriptCache, TRANSCRIPT_PAGE_BYTES } from "./transcript-pages.ts";
+import { jsonBytes, snapshotStateTooLarge, TranscriptCache, TRANSCRIPT_PAGE_BYTES, TRANSCRIPT_STAGING_COUNT } from "./transcript-pages.ts";
 import { WorkspaceAccess } from "./workspace-access.ts";
 import { sameDirectoryIdentity } from "./cli-history-identity.ts";
 import { projectWebAcpReply, WEB_ACP_RPC, webAcpWrites } from "./web-acp.ts";
@@ -132,6 +132,8 @@ export class Sessions {
   readonly #treeCursors = new TreeCursors();
   readonly #treeWrites = new WeakMap<NativeRuntimeBinding, { pending: boolean }>();
   readonly #transcripts: TranscriptCache;
+  #readingSnapshots = 0;
+  readonly #snapshotQueue = new Set<() => void>();
   readonly #snapshots = new Map<SessionKey, PendingSnapshot>();
   readonly #cliOpening = new Map<string, Promise<SessionView>>();
   readonly #cliRemoving = new Set<string>();
@@ -860,7 +862,7 @@ export class Sessions {
       scope.check();
       const abort = new AbortController();
       const attempt: PendingSnapshot = { scope, abort, waiters: 0,
-        result: this.#readSnapshot(id, scope, abort.signal).finally(() => {
+        result: this.#scheduleSnapshot(id, scope, abort.signal).finally(() => {
           if (this.#snapshots.get(id) === attempt) this.#snapshots.delete(id);
         }) };
       this.#snapshots.set(id, attempt);
@@ -882,6 +884,35 @@ export class Sessions {
     } finally {
       if (onAbort) signal?.removeEventListener("abort", onAbort);
       if (--pending.waiters === 0 && this.#snapshots.get(id) === pending) pending.abort.abort();
+    }
+  }
+
+  async #scheduleSnapshot(id: SessionKey, scope: SnapshotScope, signal: AbortSignal) {
+    // Queue brief bursts across sessions without increasing the private capture file budget.
+    if (this.#readingSnapshots < TRANSCRIPT_STAGING_COUNT) this.#readingSnapshots++;
+    else {
+      const busy = () => new WebError(503, "history_capture_busy", "正在读取其他会话历史，请稍后再试。");
+      if (this.#snapshotQueue.size >= 8) throw busy();
+      await new Promise<void>((resolve, reject) => {
+        const done = (error?: WebError) => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", cancel);
+          this.#snapshotQueue.delete(start);
+          if (error) reject(error);
+          else resolve();
+        };
+        const start = () => done();
+        const cancel = () => done(signal.reason instanceof WebError ? signal.reason : snapshotAborted());
+        const timer = setTimeout(() => done(busy()), 5000);
+        signal.addEventListener("abort", cancel, { once: true });
+        this.#snapshotQueue.add(start);
+      });
+    }
+    try { return await this.#readSnapshot(id, scope, signal); }
+    finally {
+      const next = this.#snapshotQueue.values().next().value;
+      if (next) next();
+      else this.#readingSnapshots--;
     }
   }
 

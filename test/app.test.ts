@@ -218,6 +218,33 @@ describe("local Web bridge", () => {
     expect((await fetch(path)).status).toBe(403);
   });
 
+  test("queues concurrent session snapshots within staging limits and skips cancelled readers", async () => {
+    const client = await launch();
+    const ids = [];
+    for (let i = 0; i < 4; i++) ids.push(await create(client, "Paged fixture held"));
+    const captures = await captureScanner();
+    const read = (id: string, signal?: AbortSignal) => client.app.fetch(new Request(
+      client.origin + "/api/sessions/" + id, { signal, headers: { Host: client.app.url.host } }));
+    const active = [read(ids[0]!), read(ids[1]!)];
+    try {
+      for (let i = 0; i < 100 && (await captures()).length < 2; i++) await Bun.sleep(10);
+      expect(await captures()).toHaveLength(2);
+      const cancel = new AbortController();
+      const gone = read(ids[2]!, cancel.signal);
+      active.push(read(ids[3]!));
+      await Bun.sleep(30);
+      cancel.abort();
+      expect((await gone).status).toBe(408);
+      expect(await captures()).toHaveLength(2);
+    } finally {
+      await writeFile(join(client.directory, "release-messages"), "");
+    }
+    const responses = await Promise.all(active);
+    expect(responses.map(r => r.status)).toEqual([200, 200, 200]);
+    expect((await Promise.all(responses.map(r => r.json()))).map(x => x.session.id)).toEqual([ids[0], ids[1], ids[3]]);
+    expect((await readFile(join(client.directory, "history-reads"), "utf8")).trim().split("\n")).toHaveLength(3);
+  });
+
   test("coalesces snapshots and discards provisional rows when the last waiter aborts", async () => {
     const client = await launch();
     const id = await create(client, "Paged fixture held");
