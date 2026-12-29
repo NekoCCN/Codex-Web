@@ -22,8 +22,8 @@ codex-web --help
 在已安装依赖的源码目录运行 `bun run npm:pack`。将 `dist/npm` 中的安装包和校验文件复制到目标机器。在该目录下执行以下 Linux 命令。
 
 ```sh
-sha256sum -c codex-web-0.1.0.tgz.sha256 &&
-  npm install --global --offline --ignore-scripts ./codex-web-0.1.0.tgz
+sha256sum -c codex-web-0.1.1.tgz.sha256 &&
+  npm install --global --offline --ignore-scripts ./codex-web-0.1.1.tgz
 ```
 
 ## 运行设置
@@ -38,6 +38,26 @@ sha256sum -c codex-web-0.1.0.tgz.sha256 &&
 | `CODEX_WEB_HOST` / `CODEX_WEB_PORT` | 监听地址与端口。HTTP 可用 `0` 自动分配，HTTPS 需要固定端口 |
 
 默认启动独立的 `codex app-server`。在支持 Unix 套接字的系统，可通过“Codex 运行设置”或 `CODEX_WEB_APP_SERVER_SOCKET` 指定已运行实例的私有 Unix 套接字绝对路径。服务与工作台要使用同一 `CODEX_HOME`。共享实例连接失败会直接报错。清空该设置可恢复独立实例。
+
+## 子代理
+
+用 `/tasks` 查看本会话的子任务，包括主模型发起的任务。展开一项可查看模型、输出和子对话。任务运行期间可以发消息或取消。用 `/agents` 打开「单次派发」，直接选本机子代理或 ACP 后端，无需配置角色。
+
+新建的独立 Web 会话通过 [Codex 动态工具](https://developers.openai.com/codex/app-server/) 提供 `subagent`，同时保留原生 `spawn_agent`。点「查看 Codex 原生子代理」可只读查看同一工作目录下最近 100 个直属子线程。每个线程最多显示 120 条记录、64,000 个字符。这里的模型是 Codex 报告的线程配置。
+
+模型发起 Web 子任务时，请先核对目标和任务内容再确认。
+
+## 接入 Extra ACP
+
+已使用 Extra 的用户可以在启动器的「Codex 运行设置 → 选择 ACP 清单」中选取 `~/.omo/acp-manifest.json`。直接运行 `serve` 时需指定清单路径。
+
+```sh
+CODEX_WEB_ACP_MANIFEST="$HOME/.omo/acp-manifest.json" codex-web serve
+```
+
+用 `/extensions` 打开「扩展 → ACP 后端」查看模型和登录状态。用 `/agents` 打开「子代理」，在「角色与分类」中调整绑定，或在「单次派发」中运行任务。工作台单独保存覆盖项，不改写 Extra 清单。各后端需要单独登录，验证和派发可能消耗额度。
+
+每个角色或分类都可以选择「跟随后端默认」，在每次派发时自动获取模型，也可以从实时列表中选定固定模型。Thinking 档位可以单独保存。如果新模型不支持该档位，任务会在发送提示词前停止。单次派发临时选用其他模型不会改写绑定。
 
 ## 访问保护
 

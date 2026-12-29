@@ -76,8 +76,8 @@ Run `bun run npm:pack` in the checkout to build both distributions. The npm laun
 
 ```sh
 cd dist/npm
-sha256sum -c codex-web-0.1.0.tgz.sha256 &&
-  npm install --global --offline --ignore-scripts ./codex-web-0.1.0.tgz
+sha256sum -c codex-web-0.1.1.tgz.sha256 &&
+  npm install --global --offline --ignore-scripts ./codex-web-0.1.1.tgz
 codex-web --version
 ```
 
@@ -86,9 +86,9 @@ Run `codex-web tui` **from your project directory** and select the Web start opt
 For a Bun-only deployment of the workbench, copy the archive and matching checksum from `dist/` to an empty directory on a host with Codex installed. Verify and extract them there, then point the server at an existing project:
 
 ```sh
-sha256sum -c codex-web-0.1.0.tar.gz.sha256 &&
-  tar -xzf codex-web-0.1.0.tar.gz &&
-  CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun codex-web-0.1.0/dist/server.js
+sha256sum -c codex-web-0.1.1.tar.gz.sha256 &&
+  tar -xzf codex-web-0.1.1.tar.gz &&
+  CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun codex-web-0.1.1/dist/server.js
 ```
 
 ## Working across sessions
@@ -171,7 +171,13 @@ Manual-only skills retain that policy. The bridge supports text and selected ref
 
 ## Parallel execution
 
-Open the subagent inspector, give a worker a specific question and review its output. Send additional instructions or stop an individual task there. A local worker requires standalone Codex with a built-in read-only or workspace sandbox and human approval. Finish local tasks before changing permissions.
+Open `/tasks` to inspect this session’s workers, including tasks started by the model. Expand a task for its model, output and conversation. You can message or cancel a live worker. In `/agents`, choose **Run a subagent** and pick the local worker or an ACP backend directly. Roles and categories are optional.
+
+New standalone Web threads expose a [Codex dynamic tool](https://developers.openai.com/codex/app-server/) called `subagent`. Codex keeps its built-in `spawn_agent`. Choose **View Codex subagents** to inspect up to 100 direct child threads in this workspace. Each read-only view shows up to 120 entries and 64,000 characters. The model shown there is the reported thread setting.
+
+To try it, ask the model to list available backends and delegate a small read-only task. Confirm the destination and prompt in the workbench. The Web tool accepts a `prompt` alone for local work or a `backend` for ACP. It also accepts `subagent_type` or `category`. Choose only one target. Set `run_in_background` to keep working while the child runs. The tool can list recent delegated tasks, query a backend's models, or use `task_id` to read output or cancel a run.
+
+A local worker requires standalone Codex with a built-in read-only or workspace sandbox and human approval. Finish local tasks before changing permissions.
 
 The workspace panel lists background terminals. The task list reflects actual `update_plan` calls. Choosing plan mode alone does not populate it.
 
@@ -184,6 +190,16 @@ For a trusted external agent, set `CODEX_WEB_ACP_MANIFEST` to the absolute path 
 ```
 
 Select the backend, role and model before dispatch. An ACP program runs on the host with its own permissions and approval rules. Subtasks can incur separate model charges.
+
+If you already use Extra, select `~/.omo/acp-manifest.json` under **Codex runtime → Choose ACP manifest** in the launcher. For `serve`, pass the path explicitly.
+
+```sh
+CODEX_WEB_ACP_MANIFEST="$HOME/.omo/acp-manifest.json" codex-web serve
+```
+
+Open **Extensions → ACP backends** with `/extensions` to check models and sign-in status. Use `/agents` to edit **Roles and categories** or **Run a subagent**. This workbench saves overrides separately and leaves the Extra manifest untouched. Each backend uses its own login. Verification and dispatch may consume quota.
+
+For each role or category, choose **Follow backend default** to read the current model on each run, or select a fixed model from the live list. You can save a Thinking level separately. If a future model rejects it, the task stops before sending the prompt. A one-time model selection leaves the saved binding unchanged.
 
 ## Development server previews
 

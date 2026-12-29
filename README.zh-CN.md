@@ -70,8 +70,8 @@ CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun run start
 
 ```sh
 bun run npm:pack
-(cd dist/npm && sha256sum -c codex-web-0.1.0.tgz.sha256) &&
-  npm install --global --offline --ignore-scripts ./dist/npm/codex-web-0.1.0.tgz
+(cd dist/npm && sha256sum -c codex-web-0.1.1.tgz.sha256) &&
+  npm install --global --offline --ignore-scripts ./dist/npm/codex-web-0.1.1.tgz
 codex-web --version
 ```
 
@@ -124,7 +124,13 @@ codex-web --version
 
 ## 子代理
 
-在「详情 → 子代理」给每个任务指定范围。例如，让一个子任务检查调用位置，另一个核对回归测试。分别查看输出、追加说明或中止任务。并行修改时请分配不同的文件。外部程序的配置见[可选的外部代理](#可选的外部代理)。
+用 `/tasks` 查看本会话的子任务，包括主模型发起的任务。展开一项可查看模型、输出和子对话。任务运行期间可以发消息或取消。用 `/agents` 打开「单次派发」，直接选本机子代理或 ACP 后端，无需配置角色。
+
+新建的独立 Web 会话通过 [Codex 动态工具](https://developers.openai.com/codex/app-server/) 提供 `subagent`，同时保留原生 `spawn_agent`。点「查看 Codex 原生子代理」可只读查看同一工作目录下最近 100 个直属子线程。每个线程最多显示 120 条记录、64,000 个字符。这里的模型是 Codex 报告的线程配置。
+
+可以直接对主模型说「请先列出可用后端，再委派一个子代理只读检查当前项目」。在工作台核对目标和任务内容后确认。Web 工具只传 `prompt` 就会使用本机子代理。也可以用 `backend` 指定 ACP 后端，或用 `subagent_type`、`category` 选择角色或分类，三者只选一个。设置 `run_in_background` 可后台运行。工具支持列出最近的委派任务、查询后端模型，以及按 `task_id` 查看输出或取消任务。
+
+并行修改时请分配不同的文件。外部程序的配置见[可选的外部代理](#可选的外部代理)。
 
 ## 跨平台插件
 
@@ -177,6 +183,16 @@ codex-web --version
 ```
 
 清单指定可在本机执行的程序。在工作台里选择已配置的后端、角色、模型和临时覆盖项。外部 ACP 程序有自己的权限和审批规则，请在启动前核对。子任务会独立消耗模型额度。
+
+已使用 Extra 的用户可以在启动器的「Codex 运行设置 → 选择 ACP 清单」中选取 `~/.omo/acp-manifest.json`。直接运行 `serve` 时需指定清单路径。
+
+```sh
+CODEX_WEB_ACP_MANIFEST="$HOME/.omo/acp-manifest.json" codex-web serve
+```
+
+用 `/extensions` 打开「扩展 → ACP 后端」查看模型和登录状态。用 `/agents` 打开「子代理」，在「角色与分类」中调整绑定，或在「单次派发」中运行任务。工作台单独保存覆盖项，不改写 Extra 清单。各后端需要单独登录，验证和派发可能消耗额度。
+
+每个角色或分类都可以选择「跟随后端默认」，在每次派发时自动获取模型，也可以从实时列表中选定固定模型。Thinking 档位可以单独保存。如果新模型不支持该档位，任务会在发送提示词前停止。单次派发临时选用其他模型不会改写绑定。
 
 ## 部署
 
