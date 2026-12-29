@@ -36,10 +36,12 @@
 
 ## 快速开始
 
-准备 [Bun](https://bun.com/docs/installation) 1.3 以上和 [Codex CLI](https://developers.openai.com/codex/cli/)。本项目在 Linux、Bun 1.4.5 和 Codex CLI 0.180.0 下验证。在本仓库根目录运行以下命令。
+准备 [Bun](https://bun.com/docs/installation) 1.3 以上和 [Codex CLI](https://developers.openai.com/codex/cli/)。本项目在 Linux、Bun 1.4.5 和 Codex CLI 0.180.0 下验证。首次运行时，克隆仓库并从源码启动。
 
 ```sh
 codex --version
+git clone https://github.com/NekoCCN/Codex-Web.git
+cd Codex-Web
 bun install --frozen-lockfile
 bun run start
 ```

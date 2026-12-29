@@ -44,10 +44,12 @@ Codex Web uses the [Codex App Server](https://github.com/openai/codex/blob/rust-
 
 ## Installation
 
-Install [Bun](https://bun.com/docs/installation) 1.3 or later and the [Codex CLI](https://developers.openai.com/codex/cli/). The Linux compatibility target is Bun 1.4.5 with Codex CLI 0.180.0. From the root of this checkout, run:
+Install [Bun](https://bun.com/docs/installation) 1.3 or later and the [Codex CLI](https://developers.openai.com/codex/cli/). The Linux compatibility target is Bun 1.4.5 with Codex CLI 0.180.0. Clone this repository and start the workbench from its root directory.
 
 ```sh
 codex --version
+git clone https://github.com/NekoCCN/Codex-Web.git
+cd Codex-Web
 bun install --frozen-lockfile
 bun run start
 ```
