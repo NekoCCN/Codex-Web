@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { bindNativeRuntime } from "../src/native-runtime.ts";
 import { projectTasks } from "../src/native-runtime-projection.ts";
-import { projectTaskOutput, rememberTaskOutput, taskOutputPage, TASK_OUTPUT_PAGE_BYTES } from "../src/native-runtime-task-output.ts";
+import { projectTaskOutput, redactInline, rememberTaskOutput, taskOutputPage, TASK_OUTPUT_PAGE_BYTES } from "../src/native-runtime-task-output.ts";
 import { startApp } from "../src/server.ts";
 
 test("explicit archive recovery can bind a matching identity without accepting archived sessions by default", () => {
@@ -602,6 +602,20 @@ test("task output redacts quoted values and a private key without a closing head
   expect(projected.rows).toEqual([{ kind: "final", text:
     "Use password=[已隐藏] and file=[已隐藏]\nPublic conclusion.\n[已隐藏]" }]);
   expect(projected.filtered).toBe(true);
+});
+
+test("live task previews mask quoted credentials and partial keys before they finish streaming", () => {
+  const text = (value: string) => redactInline(value).text;
+  for (const prefix of ['{"token":"', "export TEST_API_KEY='", 'curl --password "', 'Authorization: Basic ', "Bearer "]) {
+    for (let end = 1; end <= 8; end++) expect(text(prefix + "SECRETVX".slice(0, end))).toEndWith("[已隐藏]");
+  }
+  for (const prefix of ["sk-proj-", "ghp_", "github_pat_", "xoxb-", "AKIA"]) {
+    expect(text("result " + prefix + "Q")).toBe("result [已隐藏]");
+  }
+  expect(text('{"accessToken":"one \\"two\\" three","ok":true}')).toBe('{"accessToken":[已隐藏],"ok":true}');
+  expect(text('echo "{\\"client_secret\\":\\"one two\\"}" and done')).toBe('echo "{\\"client_secret\\":[已隐藏]}" and done');
+  expect(text("curl --api-key 'first last' --verbose")).toBe("curl --api-key [已隐藏] --verbose");
+  expect(text("token count: 7 · secret label · file: notes.md")).toBe("token count: 7 · secret label · file: notes.md");
 });
 
 test("task output redacts credentials and paths inline without truncating the response", () => {

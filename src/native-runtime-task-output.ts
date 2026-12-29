@@ -32,9 +32,14 @@ const tools = new Set(["read", "write", "edit", "bash", "grep", "find", "glob", 
 // below stop parsing instead: nothing past them is trusted or resumed.
 const hidden = "[已隐藏]";
 const privateKey = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gu;
-const bearerToken = /\b(Bearer)[ \t]+[\w.-]+/giu;
-const apiToken = /\b(?:sk-(?:proj-)?[\w-]{12,}|gh[pousr]_[\w-]{12,}|github_pat_[\w-]{12,}|AKIA[0-9A-Z]{16})\b/gu;
-const credential = /\b(authorization|bearer|api[_ -]?key|password|(?:access[_ -]?)?token|secret)([ \t]*[:=][ \t]*)(?:Bearer[ \t]+[\w.-]+|"[^"\r\n]*(?:"|(?=\r?\n|$))|'[^'\r\n]*(?:'|(?=\r?\n|$))|`[^`\r\n]*(?:`|(?=\r?\n|$))|[^\s"'`]+)/giu;
+const bearerToken = /\b(Bearer)[ \t]+[\w./+~=-]+/giu;
+const apiToken = /\b(?:(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{12,}|AKIA[0-9A-Z]{16})\b/gu;
+// A live snapshot can end inside a recognizable key or a quoted value.
+const partialToken = /\b(?:(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]+|AKIA[0-9A-Z]+)$/u;
+const assignment = /(?:\b|(?<=_))(?:authorization|bearer|(?:api|private)[_ -]?key|password|passwd|(?:(?:access|refresh|api|auth|id)[_ -]?)?token|(?:client[_ -]?)?secret)(?:\\?["'`])?[ \t]*[:=][ \t]*/u;
+const secretFlag = /--(?:api-key|password|passwd|(?:access-)?token|(?:client-)?secret)[ \t]+/u;
+const secretValue = /(?:(?:Bearer|Basic)[ \t]+)?(?:\\"[^\r\n]*?(?:\\"|(?=\r?\n|$))|(?<q>["'`])(?:\\[^\r\n]|(?!\k<q>)[^\\\r\n])*(?:\k<q>|\\?(?=\r?\n|$))|[^\s"'`]+)/u;
+const credential = new RegExp("(" + assignment.source + "|" + secretFlag.source + ")" + secretValue.source, "giu");
 const quotedPath = /(["'`])((?:~?\/|[A-Za-z]:[\\/]|\\\\|local:\/\/)[^\r\n]*?)\1/gu;
 const homePath = /(?<=[\s"'`(=]|^)~\/[^\s"'`)\]}<>|,;]*/gu;
 const absPath = /(?<=[\s"'`(=]|^)\/[^\s"'`)\]}<>|,;]+/gu;
@@ -53,8 +58,8 @@ export const clean = (value: string) =>
   stripVTControlCharacters(value).replace(/[\p{Cf}\p{Cs}]|[^\S\r\n\t ]/gu, "").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/gu, "");
 
 export function redactCredentials(value: string) {
-  return value.replace(privateKey, hidden).replace(credential, "$1$2" + hidden)
-    .replace(bearerToken, "$1 " + hidden).replace(apiToken, hidden);
+  return value.replace(privateKey, hidden).replace(credential, "$1" + hidden)
+    .replace(bearerToken, "$1 " + hidden).replace(apiToken, hidden).replace(partialToken, hidden);
 }
 
 export function redactInline(value: string) {
