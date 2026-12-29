@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, lstatSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { HistoryRowSink } from "./bounded-messages.ts";
 import { array, record, WebError, type WireObject } from "./protocol.ts";
 import type { WebExtraRequest, WebContextSnapshot } from "./web-extra-management.ts";
@@ -24,7 +25,7 @@ function modelUsage(state: WireObject) {
 export class SessionTools {
   readonly #db: Database;
   readonly #routes = new Map<string, string>();
-  readonly #preparing = new Set<string>();
+  readonly #preparing = new Map<string, { input: WireObject; durable?: string; result: Promise<WireObject> }>();
 
   constructor(readonly native: Native, dataDir: string) {
     const file = join(dataDir, "session-tools.sqlite");
@@ -132,37 +133,50 @@ export class SessionTools {
 
   async prompt(input: WireObject, timeout?: number) {
     const sessionId = String(input.sessionId);
-    if (this.#preparing.has(sessionId)) throw new WebError(409, "session_busy", "正在准备本轮输入。");
-    this.#preparing.add(sessionId);
-    try {
-      const state = await this.native.request("get_state", { sessionId });
-      const durable = state.sessionId;
-      if (typeof durable !== "string" || this.#routes.get(sessionId) !== durable) {
-        throw new WebError(409, "session_changed", "会话已切换，请刷新。");
+    const pending = this.#preparing.get(sessionId);
+    const durable = this.#routes.get(sessionId);
+    if (pending) {
+      if (!input.clientMessageId || pending.input.clientMessageId !== input.clientMessageId) {
+        throw new WebError(409, "session_busy", "正在准备本轮输入。");
       }
-      const usage = modelUsage(state);
-      if (state.autoCompactionEnabled === true && !state.isStreaming && !state.isCompacting && !state.pendingMessageCount &&
-          !array(state.pendingDialogs).length && !array(state.pendingQuestions).length &&
-          usage && typeof usage.tokens === "number" && usage.tokens >= Math.floor(usage.window * (this.#threshold(usage.model) ?? 80) / 100)) {
-        const result = await this.native.request("compact", { sessionId }, 180_000);
-        if (result.aborted || result.error || result.errorMessage || result.success === false) {
-          throw new WebError(409, "compact_failed", "自动压缩未完成，消息尚未发送。");
-        }
-        this.#db.query("DELETE FROM injected WHERE session=?").run(durable);
+      if (!durable || pending.durable !== durable) throw new WebError(409, "session_changed", "会话已切换，请刷新。");
+      if (!isDeepStrictEqual(input, pending.input)) {
+        throw new WebError(409, "client_message_id_conflict", "这条消息编号已经用于其他输入。");
       }
-      if (this.#routes.get(sessionId) !== durable) throw new WebError(409, "session_changed", "会话已切换，请刷新。");
-      const fresh = !this.#db.query("SELECT 1 FROM injected WHERE session=?").get(durable);
-      const prompts = this.#db.query<Pick<Prompt, "name" | "text">, [number]>(
-        "SELECT name, text FROM prompts WHERE enabled=1 AND (mode='always' OR ?=1) ORDER BY rowid").all(Number(fresh));
-      const message = prompts.length
-        ? prompts.map(row => "[" + row.name + "]\n" + row.text).join("\n\n") + "\n\n" + String(input.message ?? "")
-        : input.message;
-      if (typeof message === "string" && message.length > 200_000) throw new WebError(413, "prompt_too_large", "提示词与消息合计超过 20 万字符。");
-      const reply = await this.native.request("prompt", { ...input, message, titleHint: input.message }, timeout);
-      if (fresh && this.#routes.get(sessionId) === durable && !reply.duplicate && reply.disposition !== "handled") this.#db.query("INSERT OR IGNORE INTO injected VALUES(?)").run(durable);
-      return reply;
-    } finally {
-      this.#preparing.delete(sessionId);
+      return { ...await pending.result, duplicate: true };
     }
+    const result = this.#prepare(sessionId, input, timeout);
+    this.#preparing.set(sessionId, { input, durable, result });
+    try { return await result; }
+    finally { this.#preparing.delete(sessionId); }
+  }
+
+  async #prepare(sessionId: string, input: WireObject, timeout?: number) {
+    const state = await this.native.request("get_state", { sessionId });
+    const durable = state.sessionId;
+    if (typeof durable !== "string" || this.#routes.get(sessionId) !== durable) {
+      throw new WebError(409, "session_changed", "会话已切换，请刷新。");
+    }
+    const usage = modelUsage(state);
+    if (state.autoCompactionEnabled === true && !state.isStreaming && !state.isCompacting && !state.pendingMessageCount &&
+        !array(state.pendingDialogs).length && !array(state.pendingQuestions).length &&
+        usage && typeof usage.tokens === "number" && usage.tokens >= Math.floor(usage.window * (this.#threshold(usage.model) ?? 80) / 100)) {
+      const result = await this.native.request("compact", { sessionId }, 180_000);
+      if (result.aborted || result.error || result.errorMessage || result.success === false) {
+        throw new WebError(409, "compact_failed", "自动压缩未完成，消息尚未发送。");
+      }
+      this.#db.query("DELETE FROM injected WHERE session=?").run(durable);
+    }
+    if (this.#routes.get(sessionId) !== durable) throw new WebError(409, "session_changed", "会话已切换，请刷新。");
+    const fresh = !this.#db.query("SELECT 1 FROM injected WHERE session=?").get(durable);
+    const prompts = this.#db.query<Pick<Prompt, "name" | "text">, [number]>(
+      "SELECT name, text FROM prompts WHERE enabled=1 AND (mode='always' OR ?=1) ORDER BY rowid").all(Number(fresh));
+    const message = prompts.length
+      ? prompts.map(row => "[" + row.name + "]\n" + row.text).join("\n\n") + "\n\n" + String(input.message ?? "")
+      : input.message;
+    if (typeof message === "string" && message.length > 200_000) throw new WebError(413, "prompt_too_large", "提示词与消息合计超过 20 万字符。");
+    const reply = await this.native.request("prompt", { ...input, message, titleHint: input.message }, timeout);
+    if (fresh && this.#routes.get(sessionId) === durable && !reply.duplicate && reply.disposition !== "handled") this.#db.query("INSERT OR IGNORE INTO injected VALUES(?)").run(durable);
+    return reply;
   }
 }

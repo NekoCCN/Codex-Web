@@ -43,7 +43,7 @@ async function setup() {
     root, state, calls, replies, opened, stream() { stream = true; },
     reopen() { tools.close(); tools = new SessionTools(native, root); opened(); },
     event: (fields: WireObject) => tools.event({ sessionId: "route", ...fields }),
-    prompt: (message = "Hello") => tools.prompt({ message, sessionId: "route" }),
+    prompt: (message = "Hello", clientMessageId?: string) => tools.prompt({ message, clientMessageId, sessionId: "route" }),
     async manage(input: WireObject, surface = "prompts") {
       const parsed = webExtraRequest.parse({ surface, input });
       return projectWebExtraReply(await tools.manage("route", parsed), parsed);
@@ -134,6 +134,37 @@ test("threshold preview is read-only, scoped to model, and never sends after fai
   expect(await update({ action: "show" })).toMatchObject({ result: { trigger: 8000 } });
   f.state.model = model;
   expect(await update({ action: "reset", confirm: true })).toMatchObject({ result: { trigger: 8000, override: null } });
+});
+
+test("concurrent retries share one preparation and native receipt only for the identical input", async () => {
+  const f = await setup();
+  f.state.contextUsage = { tokens: 9000 };
+  const compact = Promise.withResolvers<WireObject>();
+  f.replies.compact = compact.promise;
+  const id = crypto.randomUUID();
+  const first = f.prompt("same", id);
+  const retry = f.prompt("same", id);
+  await expect(f.prompt("different", id)).rejects.toMatchObject({ code: "client_message_id_conflict" });
+  await expect(f.prompt("same", crypto.randomUUID())).rejects.toMatchObject({ code: "session_busy" });
+  compact.resolve({ success: true });
+  expect(await first).toEqual({ disposition: "started" });
+  expect(await retry).toEqual({ disposition: "started", duplicate: true });
+  expect(f.calls.map(row => row.type)).toEqual(["get_state", "compact", "prompt"]);
+});
+
+test("failed preparation rejects all matching retries and permits a new attempt", async () => {
+  const f = await setup();
+  f.state.contextUsage = { tokens: 9000 };
+  f.replies.compact = { aborted: true };
+  const id = crypto.randomUUID();
+  const send = () => f.prompt("retry", id);
+  expect(await Promise.allSettled([send(), send()])).toMatchObject([
+    { status: "rejected", reason: { code: "compact_failed" } },
+    { status: "rejected", reason: { code: "compact_failed" } },
+  ]);
+  f.replies.compact = { success: true };
+  expect(await send()).toEqual({ disposition: "started" });
+  expect(f.calls.filter(row => row.type === "prompt")).toHaveLength(1);
 });
 
 test("duplicate preparations and changed sessions are rejected even while compacting", async () => {
