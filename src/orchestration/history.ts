@@ -13,6 +13,7 @@ const id = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/u);
 const time = z.iso.datetime();
 const task = z.strictObject({
   id: z.string().regex(/^st_[0-9a-f]{8}$/u), requestId: z.uuid(), digest: z.string().regex(/^[a-f0-9]{64}$/u),
+  call: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
   created: time, kind: z.enum(["category", "agent"]), role: id,
   status: z.enum(["pending", "running", "paused", "completed", "error", "cancelled", "interrupted"]),
   started: time.optional(), updated: time, title: z.string().max(128),

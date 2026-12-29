@@ -2,7 +2,8 @@ import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { array, dialog, record, WebError, type WireObject } from "../protocol.ts";
 import { profileMutation } from "../provider/controls.ts";
-import { WEB_ACP_RPC, webAcpRequest, type WebAcpRequest } from "../web-acp.ts";
+import { clean, redactInline } from "../native-runtime-task-output.ts";
+import { WEB_ACP_RPC, subagentInput, webAcpRequest, type WebAcpRequest } from "../web-acp.ts";
 import { WEB_EXTRA_RPC } from "../web-extra-management.ts";
 import { Acp } from "./acp.ts";
 import { failure } from "./files.ts";
@@ -16,6 +17,7 @@ type Job = {
   selection: Selection; prompt: string; pending: string[]; permissions?: WireObject;
   hasOutput?: boolean; child?: string; acp?: Acp; running?: Promise<void>; signal: AbortController;
   cancellationNote?: string; finishing?: boolean; cancelling?: boolean; abort?: Promise<WireObject>;
+  done?: ReturnType<typeof Promise.withResolvers<void>>;
   settled?: ReturnType<typeof Promise.withResolvers<void>>;
   stopReason?: "cancelled" | "error" | "interrupted";
 };
@@ -117,10 +119,9 @@ export class Orchestration {
           const parsed = webAcpRequest.safeParse(data);
           if (!parsed.success) return { ok: false, code: "invalid_arguments" };
           const request = parsed.data;
-          const result = request.surface === "agent"
-            ? await this.#submit(history, parent, state, request)
-            : await this.#routes.manage(request, history.cwd);
-          return { ok: true, result };
+          if (request.surface !== "agent") return { ok: true, result: await this.#routes.manage(request, history.cwd) };
+          await this.#submit(history, parent, state, request);
+          return { ok: true, result: { accepted: true } };
         }
         case "omo.task.list":
           return data.parent_session_id === history.owner ? history.tasks() : { kind: "not_found" };
@@ -144,35 +145,111 @@ export class Orchestration {
     }
   }
 
-  async #submit(history: History, parent: string, state: WireObject, request: Dispatch) {
+  // Only the provider's live, parent-owned tool call can delegate during a turn.
+  async delegate(parent: string, callId: string, input: unknown, signal: AbortSignal): Promise<string> {
+    const parsed = subagentInput.safeParse(input);
+    if (!parsed.success || !callId || callId.length > 512) return '{"error":"invalid_arguments"}';
+    this.#readers++;
+    try {
+      if (this.#stopped || signal.aborted || this.#children.has(parent)) throw failure("session_changed");
+      const state = await this.native.request("get_state", { sessionId: parent }, 5000);
+      const history = await this.#history(state);
+      const args = parsed.data;
+      signal.throwIfAborted();
+      if (args.action === "list") {
+        const result = await this.#routes.manage({ surface: "backends", input: { action: "list" } }, history.cwd);
+        const enabled = array(record(result).agents).map(record).filter(row => row.enabled).map(row => row.role);
+        const routes = array(record(result).routes).map(record).filter(row => row.acpBackendEnabled !== false);
+        const tasks = history.entries.filter(task => task.call).slice(0, 32).map(task =>
+          ({ task_id: task.id, status: task.status, title: task.title, effective_model: task.effective }));
+        return JSON.stringify({ backends: ["native", ...enabled], tasks, routes: routes.map(row => ({
+          [row.section === "agents" ? "subagent_type" : "category"]: row.name, backend: record(row.acpBinding).backend ?? "native",
+        })) });
+      }
+      if (args.action === "models") {
+        const result = record(await this.#routes.manage({ surface: "backends", input: { action: "models", role: args.backend } }, history.cwd));
+        return JSON.stringify({ backend: args.backend, status: result.status, current: result.selected, configured: result.managedModel,
+          models: array(result.models).map(record).filter(model => model.selectable).map(model => model.id), truncated: result.truncated });
+      }
+      let task: Task | undefined;
+      if ("task_id" in args) {
+        task = history.entries.find(entry => entry.id === args.task_id && entry.call);
+        if (!task) throw failure("unknown_task");
+      } else {
+        const role = args.category ?? args.subagent_type ?? (args.backend !== "native" ? args.backend : undefined);
+        const request = webAcpRequest.safeParse({ surface: "agent", input: {
+          requestId: crypto.randomUUID(), prompt: args.prompt, model: args.model,
+          ...(role ? { role, kind: args.category ? "category" : "agent" } : { source: "native" }),
+        } });
+        if (!request.success || request.data.surface !== "agent") throw failure("invalid_arguments");
+        task = await this.#submit(history, parent, state, request.data, digest([history.owner, state.currentTurnId, callId]));
+      }
+      const job = [...this.#jobs].find(item => item.parent === parent && item.file === state.sessionFile && item.task === task);
+      if (job && args.action === "cancel") {
+        if (!job.finishing && (await this.#cancel(job, "")).kind === "unavailable") throw failure("cancel_unavailable");
+        await job.done!.promise;
+      } else if (job && !("task_id" in args) && (!args.run_in_background || signal.aborted)) {
+        const waiting = AbortSignal.any([signal, AbortSignal.timeout(600_000)]);
+        const cancel = () => { if (!job.finishing) void this.#cancel(job, ""); };
+        waiting.addEventListener("abort", cancel, { once: true });
+        if (waiting.aborted) cancel();
+        try { await job.done!.promise; }
+        finally { waiting.removeEventListener("abort", cancel); }
+      }
+      const output = !active(task) ? (await history.output(task, "tail")).snapshot.final_response : undefined;
+      return JSON.stringify({ task_id: task.id, status: task.status, effective_model: task.effective,
+        ...(output && { output: redactInline(clean(output)).text }) });
+    } catch (error) {
+      return JSON.stringify({ error: error instanceof WebError ? error.code : signal.aborted ? "cancelled" : "dispatch_rejected" });
+    } finally {
+      this.#readers--;
+      this.#pruneHistories();
+    }
+  }
+
+  async #approve(job: Job) {
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const signal = AbortSignal.any([job.signal.signal, AbortSignal.timeout(600_000)]);
+    const cancel = () => resolve(false);
+    signal.addEventListener("abort", cancel, { once: true });
+    const { backend, model, reasoning } = job.selection;
+    this.#ask(job, { method: "confirm", title: "允许模型派发子任务？",
+      message: [backend ? "外部 ACP 使用独立权限，可能运行本机程序。" : "本机子代理继承当前会话权限。",
+        "任务会使用模型额度。", [backend ?? "native", model ?? "跟随后端默认", reasoning].filter(Boolean).join(" · "),
+        job.prompt].join("\n") }, async answer => resolve(answer.confirmed === true));
+    try { return await promise; }
+    finally { signal.removeEventListener("abort", cancel); }
+  }
+
+  async #submit(history: History, parent: string, state: WireObject, request: Dispatch, call?: string) {
     // Replaying a request while the first save is still pending must wait for
     // that save. Do not report an accepted task until it is durable.
     const previous = this.#submissions.get(parent) ?? Promise.resolve();
-    const dispatch = previous.then(() => this.#dispatch(history, parent, state, request));
+    const dispatch = previous.then(() => this.#dispatch(history, parent, state, request, call));
     const done = dispatch.then(() => {}, () => {});
     this.#submissions.set(parent, done);
     try { return await dispatch; }
     finally { if (this.#submissions.get(parent) === done) this.#submissions.delete(parent); }
   }
 
-  async #dispatch(history: History, parent: string, state: WireObject, request: Dispatch) {
-    if (state.isStreaming || state.isCompacting || state.isBashRunning) throw failure("session_busy");
+  async #dispatch(history: History, parent: string, state: WireObject, request: Dispatch, call?: string) {
+    if ((!call && state.isStreaming) || state.isCompacting || state.isBashRunning) throw failure("session_busy");
     await this.#routes.ready();
     const workspace = await workspaceKey(history.cwd);
-    const hash = digest(request);
-    const previous = history.entries.find(task => task.requestId === request.input.requestId);
+    const hash = digest(call ? { ...request.input, requestId: call } : request);
+    const previous = history.entries.find(task => call ? task.call === call : task.requestId === request.input.requestId);
     if (previous) {
       if (previous.digest !== hash) throw failure("definition_conflict");
-      return { accepted: true };
+      return previous;
     }
-    const { role, kind = "agent", prompt, requestId } = request.input;
+    const { role = "native", kind = "agent", prompt, requestId } = request.input;
     const selection = this.#routes.select(request.input, parentModel(state));
     const permissions = selection.backend ? undefined : await this.#permissions(parent);
     if (this.#stopped || this.#jobs.size + this.#reserved >= 64) throw failure("session_busy");
     const created = now();
     let id = "";
     do { id = "st_" + crypto.randomUUID().slice(0, 8); } while (history.entries.some(entry => entry.id === id));
-    const task: Task = { id, requestId, digest: hash, created, role, kind, status: "pending", updated: created,
+    const task: Task = { id, requestId, call, digest: hash, created, role, kind, status: "pending", updated: created,
       title: summary(prompt, 128) || role, description: summary(prompt, 320), model: selection.model };
     this.#reserved++;
     try { await history.add(task); }
@@ -183,10 +260,10 @@ export class Orchestration {
       throw failure("engine_unavailable");
     }
     this.#jobs.add({ history, parent, workspace, file: str(state.sessionFile), task, selection, permissions, pending: [],
-      prompt, signal: new AbortController(), journal: new Journal(history, task) });
+      prompt, done: call ? Promise.withResolvers<void>() : undefined, signal: new AbortController(), journal: new Journal(history, task) });
     this.#refresh(parent);
     this.#schedule();
-    return { accepted: true };
+    return task;
   }
 
   #schedule() {
@@ -215,6 +292,10 @@ export class Orchestration {
       await job.journal.begin();
       await this.#assertOwner(job);
       job.journal.message({ role: "user", content: job.prompt, timestamp: Date.now() });
+      if (job.task.call) {
+        if (!await this.#approve(job)) { job.stopReason ??= "cancelled"; return; }
+        await this.#assertOwner(job);
+      }
       if (job.selection.backend) await this.#external(job);
       else await this.#native(job);
     } catch (error) {
@@ -268,6 +349,7 @@ export class Orchestration {
         notifyType: "warning", message: "无法保存子任务状态，请检查数据目录和剩余空间。" });
     }
     this.#jobs.delete(job);
+    job.done?.resolve();
     this.#pruneHistories();
     this.#refresh(job.parent);
     this.#schedule();

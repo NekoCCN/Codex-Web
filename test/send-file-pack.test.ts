@@ -8,7 +8,7 @@ import { webAsset, webAssetPaths } from "../src/web-assets.ts";
 test("release and npm packages ship the same private Native extensions", async () => {
   const nativeFiles = [
     "web-genui.mjs", "web-genui-schema.mjs", "web-genui-v2.mjs", "web-genui-v2-schema.mjs",
-    "web-genui-v2-fallback.mjs", "web-send-file.mjs",
+    "web-genui-v2-fallback.mjs", "web-send-file.mjs", "web-subagent.mjs",
   ];
   const root = await mkdtemp(join(tmpdir(), "codex-web-send-file-pack-"));
   try {

@@ -14,6 +14,7 @@ const files = [
   ["native/web-genui-v2-schema.mjs", "native/web-genui-v2-schema.mjs"],
   ["native/web-genui-v2-fallback.mjs", "native/web-genui-v2-fallback.mjs"],
   ["native/web-send-file.mjs", "native/web-send-file.mjs"],
+  ["native/web-subagent.mjs", "native/web-subagent.mjs"],
   ["public/licenses/teenyicons.txt", "public/licenses/teenyicons.txt"],
   ["node_modules/zod/LICENSE", "public/licenses/zod.txt"],
   ["node_modules/markdown-it/LICENSE", "public/licenses/markdown-it.txt"],

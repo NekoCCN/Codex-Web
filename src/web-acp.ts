@@ -45,15 +45,25 @@ const routeInput = z.discriminatedUnion("action", [
   ]),
 ]);
 
-const dispatchRole = { kind: z.enum(["agent", "category"]).optional(), role, model: dispatchModel.optional(),
+const dispatchRole = { kind: z.enum(["agent", "category"]).optional(), role: role.optional(), model: dispatchModel.optional(),
   revision: z.string().regex(/^[a-f0-9]{64}$/u).optional(), prompt };
 export const webAcpRequest = z.discriminatedUnion("surface", [
   z.strictObject({ surface: z.literal("backends"), input: backendInput }),
   z.strictObject({ surface: z.literal("routes"), input: routeInput }),
   z.strictObject({ surface: z.literal("agent"), input: z.strictObject({ ...dispatchRole, requestId, source: z.enum(["native", "acp"]).optional() })
+    .refine(row => row.role !== undefined || row.source === "native" && !row.kind && !row.revision)
     .refine(row => row.source !== "native" || !row.model || nativePin.test(row.model)) }),
 ]);
 export type WebAcpRequest = z.infer<typeof webAcpRequest>;
+
+export const subagentInput = z.discriminatedUnion("action", [
+  list,
+  z.strictObject({ action: z.literal("models"), backend }),
+  z.strictObject({ action: z.enum(["output", "cancel"]), task_id: z.string().regex(/^st_[0-9a-f]{8}$/u) }),
+  z.strictObject({ action: z.literal("spawn").optional(), prompt, backend: z.union([backend, z.literal("native")]).optional(),
+    subagent_type: role.optional(), category: role.optional(), model: dispatchModel.optional(), run_in_background: z.boolean().optional() })
+    .refine(value => [value.backend, value.subagent_type, value.category].filter(Boolean).length <= 1),
+]);
 
 export function webAcpWrites(request: WebAcpRequest): boolean {
   switch (request.surface) {

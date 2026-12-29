@@ -299,6 +299,10 @@ export class Routes {
   }
 
   select(input: Omit<Target, "requestId">, parentModel?: string): Selection {
+    if (!input.role) {
+      if (input.source !== "native" || input.revision || input.kind) throw failure("unknown_route");
+      return { model: input.model ?? parentModel };
+    }
     const direct = input.role.startsWith("external-") && input.kind !== "category";
     const section = input.kind === "category" ? "categories" : "agents";
     const target = this.#routes().find(item => item.name === input.role && item.section === section);

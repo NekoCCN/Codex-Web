@@ -17,7 +17,7 @@ export class WorkbenchPeer {
       if (this.#tasks.event(frame)) return;
       this.#tools.event(frame);
       emit(frame);
-    }, onExit, env);
+    }, onExit, env, (parent, id, input, signal) => this.#tasks.delegate(parent, id, input, signal));
     this.#tasks = new Orchestration(this.#native, dataDir, emit, env);
     this.#tools = new SessionTools(this.#native, dataDir);
   }
