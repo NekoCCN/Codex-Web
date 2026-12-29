@@ -118,7 +118,7 @@ function snapshotSection(kind: Pane, snapshot: Snapshot): HTMLElement {
 
 export function renderRuntimePane(kind: Pane, data?: Wire, { snapshot, taskOutput }: PaneOptions = {}): HTMLElement[] {
   const section = el("section", "subpanel stack stack--tight execution-section");
-  section.append(el("h3", "", tr("子代理", "Subagents")));
+  section.append(el("h3", "", tr("子代理任务", "Subagent tasks")));
   const status = el("p", "small muted");
   status.setAttribute("role", "status");
   section.append(status);

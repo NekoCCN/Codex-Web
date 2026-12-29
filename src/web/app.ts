@@ -2642,6 +2642,7 @@ async function runBuiltin(view: View, command: BuiltinCommand, fail: (text: stri
     }
     case "tasks":
       openDetails("subagents", prompt);
+      box("details-scroll").scrollTop = 0;
       return inspector.open;
     case "help":
     case "hotkeys":
@@ -3131,6 +3132,7 @@ function syncAcpEntries(view: View | undefined): void {
   syncContextControls(view);
   const selected = inspector.querySelector('[role="tab"][aria-selected="true"]')?.id;
   const tab = selected === "runtime-open-subagents" ? "agents" : selected === "runtime-open-capabilities" ? "tools" : undefined;
+  box("subagent-shortcuts").hidden = !(inspector.open && extraSession(view) && tab === "agents" && !peekDetails);
   acpNative.sync(inspector.open && extraSession(view) && tab && !peekDetails ? {
     sessionId: view.session.id, viewKey: view, tab, availability: extensionAvailability(view),
   } : undefined);
@@ -4156,6 +4158,19 @@ function listen(): void {
       receipt.copyStatus = tr("剪贴板不可用。可选中命令手动复制。", "Clipboard unavailable. Select and copy the command.");
     }
     if (current?.session.id === view.session.id && releases.get(view.session.id) === receipt) renderView();
+  });
+  for (const [id, heading] of [["jump-to-agent", "acp-agent-heading"], ["jump-to-routes", "subagent-routes-heading"]]) {
+    btn(id).addEventListener("click", () => {
+      const target = box(heading);
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "start" });
+    });
+  }
+  btn("open-codex-agents").addEventListener("click", () => {
+    if (current?.status !== "ready") return;
+    providerTarget = "nativeAgents";
+    openDetails("native", btn("open-codex-agents"));
+    if (providerTarget) showProvider(current, true);
   });
   btn("details-button").addEventListener("click", () => { if (inspector.open) dismissDetails(); else openDetails(); });
   for (const kind of historyKinds) {

@@ -182,13 +182,15 @@ for (const [width, theme] of [[320, "light"], [320, "dark"], [390, "light"], [39
       const firstScreen = await browser.evaluate(`(() => {
         const scroll = document.querySelector('#details-scroll');
         const list = document.querySelector('.acp-route-ledger');
-        const jump = document.querySelector('.acp-route-agents').getBoundingClientRect();
+        const jump = document.querySelector('#jump-to-agent').getBoundingClientRect();
         const view = scroll.getBoundingClientRect();
         return { routes: list.childElementCount, scrollable: list.scrollHeight > list.clientHeight,
           accessibleWithoutScroll: scroll.scrollTop === 0 && jump.top >= view.top && jump.bottom <= view.bottom };
       })()`);
       expect(firstScreen).toEqual({ routes: 3, scrollable: false, accessibleWithoutScroll: true });
-      await click('.acp-route-agents');
+      await click('#jump-to-routes');
+      expect(await browser.evaluate("document.activeElement.id")).toBe("subagent-routes-heading");
+      await click('#jump-to-agent');
       expect(await browser.evaluate(`(() => {
         const run = document.querySelector('#acp-agent-directory button').getBoundingClientRect();
         const view = document.querySelector('#details-scroll').getBoundingClientRect();

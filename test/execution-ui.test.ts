@@ -190,6 +190,8 @@ browserTest("agent rows show live diffusion and settle once on real state change
       const secondary = row(failedKey);
       await wait(browser, visible(`${main} [data-state=running]`));
       await wait(browser, visible(`${secondary} [data-state=running]`));
+      expect(await browser.evaluate(`document.querySelector('#runtime-subagent-runs').getBoundingClientRect().top <
+        document.querySelector('#subagent-extra').getBoundingClientRect().top`)).toBe(true);
       const motion = (selector: string, running = false) => browser.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(`${selector} > summary${running ? " .execution-heading" : ""}`)}), "::after").animationName`);
       expect(await motion(main, true)).toBe("journal-run-wave");
       expect(await motion(row(otherKey))).toBe("none");
