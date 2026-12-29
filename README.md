@@ -76,8 +76,8 @@ Run `bun run npm:pack` in the checkout to build both distributions. The npm laun
 
 ```sh
 cd dist/npm
-sha256sum -c codex-web-0.1.1.tgz.sha256 &&
-  npm install --global --offline --ignore-scripts ./codex-web-0.1.1.tgz
+sha256sum -c codex-web-0.1.2.tgz.sha256 &&
+  npm install --global --offline --ignore-scripts ./codex-web-0.1.2.tgz
 codex-web --version
 ```
 
@@ -86,9 +86,9 @@ Run `codex-web tui` **from your project directory** and select the Web start opt
 For a Bun-only deployment of the workbench, copy the archive and matching checksum from `dist/` to an empty directory on a host with Codex installed. Verify and extract them there, then point the server at an existing project:
 
 ```sh
-sha256sum -c codex-web-0.1.1.tar.gz.sha256 &&
-  tar -xzf codex-web-0.1.1.tar.gz &&
-  CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun codex-web-0.1.1/dist/server.js
+sha256sum -c codex-web-0.1.2.tar.gz.sha256 &&
+  tar -xzf codex-web-0.1.2.tar.gz &&
+  CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun codex-web-0.1.2/dist/server.js
 ```
 
 ## Working across sessions
@@ -177,7 +177,7 @@ New standalone Web threads expose a [Codex dynamic tool](https://developers.open
 
 To try it, ask the model to list available backends and delegate a small read-only task. Confirm the destination and prompt in the workbench. The Web tool accepts a `prompt` alone for local work or a `backend` for ACP. It also accepts `subagent_type` or `category`. Choose only one target. Set `run_in_background` to keep working while the child runs. The tool can list recent delegated tasks, query a backend's models, or use `task_id` to read output or cancel a run.
 
-A local worker requires standalone Codex with a built-in read-only or workspace sandbox and human approval. Finish local tasks before changing permissions.
+A local worker requires standalone Codex with a built-in read-only or workspace sandbox and human approval. The Web worker uses the current project as its only workspace root. Additional directories in the parent profile stay with the parent. Finish local tasks before changing permissions.
 
 The workspace panel lists background terminals. The task list reflects actual `update_plan` calls. Choosing plan mode alone does not populate it.
 
