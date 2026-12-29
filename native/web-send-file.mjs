@@ -26,7 +26,7 @@ export default function (pi, env = process.env) {
           body: JSON.stringify({ sessionId: ctx.sessionManager.getSessionId(), sessionFile: ctx.sessionManager.getSessionFile(),
             cwd: ctx.cwd, path: params.path }),
         });
-        if (response.status === 507) throw new Error("The configured OmO Web attachment storage quota would be exceeded.");
+        if (response.status === 507) throw new Error("The configured Codex Web attachment storage quota would be exceeded.");
         if (!response.ok) throw new Error("The file could not be sent from this workspace.");
         const receipt = await response.json();
         return { content: [{ type: "text", text: JSON.stringify(receipt) }], details: {} };
@@ -42,7 +42,7 @@ export default function (pi, env = process.env) {
       parameters: {
         type: "object",
         properties: {
-          url: { type: "string", description: "Absolute HTTP or HTTPS URL reachable from the OmO Web host" },
+          url: { type: "string", description: "Absolute HTTP or HTTPS URL reachable from the Codex Web host" },
           title: { type: "string", description: "Optional short display title" },
         },
         required: ["url"],
