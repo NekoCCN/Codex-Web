@@ -8,7 +8,7 @@ import { array, pick, record, WebError, type WireObject } from "../protocol.ts";
 import { Catalog, levelName, modelRow, planOverride, settingsUpdate, settingsView, type Model, type PlanSource } from "./catalog.ts";
 import { providerControl, providerSettings, type ProviderControl, type ProviderOptions } from "./controls.ts";
 import { makeDialog, type Dialog } from "./dialogs.ts";
-import { checkThread, nativeAgents, readInstructions, rememberPlan, saveBinding, type Binding } from "./history.ts";
+import { checkThread, nativeAgents, NativeAgentActivity, readInstructions, rememberPlan, saveBinding, type Binding } from "./history.ts";
 import { Items } from "./items.ts";
 import { inputText, markdownConversation, projectPlan, str, title, userInput, usageView, type Timeline } from "./projection.ts";
 import { disabledIds, Resources } from "./resources.ts";
@@ -29,6 +29,7 @@ const queueText = (row: WireObject) => inputText(row.input) || "[Image]";
 export class Session {
   readonly route = crypto.randomUUID();
   readonly items: Items;
+  readonly agentActivity = new NativeAgentActivity();
   readonly #dialogs = new Map<string, Question>();
   readonly #admissions = new Map<string, Promise<WireObject>>();
   readonly #handledCalls = new Set<string>();
@@ -410,6 +411,10 @@ export class Session {
         this.items.start(item);
         break;
       case "item/completed":
+        if (item.type === "collabAgentToolCall" && item.tool === "spawnAgent" && item.senderThreadId === this.id) {
+          for (const id of array(item.receiverThreadIds)) this.agentActivity.watch(str(id));
+        }
+        if (item.type === "subAgentActivity" && item.kind === "started") this.agentActivity.watch(str(item.agentThreadId));
         if (item.type === "userMessage" && this.#turn === params.turnId) {
           this.#localInput = this.#admissions.has(str(item.clientId));
         }
@@ -797,7 +802,7 @@ export class Session {
         const local = directLocal === true && !this.#rpc.socket && !this.child && !this.archived;
         if (action.action === "native_agents") {
           if (this.child) throw badInput();
-          return nativeAgents(this.#rpc, this.id, this.cwd, this.route, action.id);
+          return nativeAgents(this.#rpc, this.id, this.cwd, this.route, action.id, this.agentActivity);
         }
         if (action.action === "presets" || action.action === "preset_change") {
           if (!local) throw new WebError(403, "local_only", "终端预设仅限本机直连独立 Codex。");
@@ -912,6 +917,7 @@ export class Session {
 
   dispose() {
     this.closing = true;
+    this.agentActivity.clear();
     this.#delivery.abort();
     this.#settingsAck?.(false);
     for (const waiter of this.#waiters) waiter.reject(disconnected());

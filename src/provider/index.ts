@@ -322,7 +322,10 @@ export class Provider {
       this.#catalog.refresh();
       for (const active of this.#sessions.values()) this.onEvent({ type: "commands_changed", sessionId: active.route });
     }
-    if (!session) return;
+    if (!session) {
+      if (thread) for (const owner of this.#byThread.values()) owner.agentActivity.receive(thread, method, params);
+      return;
+    }
     if (["thread/closed", "thread/archived"].includes(method) && !session.closing && !session.archived) this.#detach(session, "session_closed");
     else session.event(method, params);
   }

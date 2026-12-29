@@ -6,7 +6,7 @@ import { array, record, type WireObject } from "../../src/protocol.ts";
 import * as assets from "../../src/web-assets.ts";
 import { http } from "../codex-http.ts";
 import { seedOpenedSessions } from "../opened-session-fixture.ts";
-import { loopback } from "./loopback.ts";
+import { loopback, type Reply } from "./loopback.ts";
 import { setupResources } from "./resources-fixture.ts";
 import { addLocalPlugin, addPreviewServer, addProjectMarket, addSettings, localOAuth } from "./management-fixture.ts";
 
@@ -280,6 +280,50 @@ for (const screen of [compact, desktop]) native("Chromium opens native Codex chi
     expect(f.requests).toHaveLength(count);
   });
 }, 25000);
+
+native("Chromium follows a running native command and result without reloading or stealing focus", async () => {
+  await fixture(undefined, async (f, app) => {
+    const { id, send, answer } = await initialSession(f, app);
+    const turns = [Promise.withResolvers<Reply>(), Promise.withResolvers<Reply>()];
+    const final = Promise.withResolvers<string>();
+    f.replies.push({ namespace: "multi_agent_v1", tool: "spawn_agent", args: { message: "Check command" } },
+      ...turns.map(turn => turn.promise), final.promise);
+    try {
+      await send("Delegate");
+      await eventually("parent and child", async () => f.requests.length === 4 ? true : undefined);
+      const parent = f.requests.slice(2).findIndex(row => record(array(row.input).at(-1)).type === "function_call_output");
+      expect(parent).toBeGreaterThanOrEqual(0);
+      turns[parent].resolve("Delegated.");
+      await answer("Delegated.");
+      await using browser = launch(compact);
+      const ui = await open(browser, app, compact, id);
+      await ui.expand("nativeAgents");
+      const panel = ui.section("nativeAgents");
+      await ui.click(panel + " button[aria-label]");
+      await ui.contains(panel, "运行中");
+      turns[1 - parent].resolve({ tool: "exec_command", args: { cmd: "sleep 2; printf native-output" } });
+      await ui.contains(panel, "工具运行中");
+      await ui.contains(panel, "printf native-output");
+      await ui.contains(panel, "工具结果");
+      expect(await ui.text(panel)).toContain("bash\nnative-output");
+      final.resolve("Task done");
+      await ui.contains(panel, "Task done");
+      expect(await browser.evaluate("document.activeElement.innerText")).toBe("返回列表");
+      await ui.fits();
+      await ui.click(panel + " button", "返回列表");
+      await ui.wait("document.activeElement.matches('button[data-agent]')");
+      await ui.click("#runtime-open-overview");
+      await ui.wait("!document.querySelector('#provider-panel details[data-panel=nativeAgents]')");
+      const reads = () => browser.evaluate("performance.getEntriesByType('resource').filter(row => row.name.endsWith('/provider-actions')).length");
+      const count = await reads();
+      await Bun.sleep(1000);
+      expect(await reads()).toBe(count);
+    } finally {
+      for (const turn of turns) turn.resolve("Done");
+      final.resolve("Done");
+    }
+  });
+}, 25_000);
 
 for (const screen of [compact, desktop]) native("Chromium filters, previews and resets a local Pi palette at " + screen.width + "px", async () => {
   await fixture(undefined, async (f, app) => {

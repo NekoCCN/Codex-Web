@@ -11,7 +11,7 @@ export type PanelActions = {
   changes: (path?: string) => Promise<Wire>;
   worktrees: (input: Wire) => Promise<Wire>;
   openWorkspace: (action: WorkspaceAction, cwd: string) => Promise<void>;
-  inspect: (input: Wire) => Promise<Wire>;
+  inspect: (input: Wire, signal?: AbortSignal) => Promise<Wire>;
   save: (settings: Wire) => void;
   run: (action: string, fields?: Wire) => void;
   draft: (text: string) => void;
@@ -111,7 +111,10 @@ export function bindProviderPanel(api: Api, providerControls: (state: Wire, acti
         changes: path => api.request(sessionPath(owner.id) + "/changes", { path }, AbortSignal.timeout(15_000)),
         worktrees: input => api.request(sessionPath(owner.id) + "/worktrees", input, AbortSignal.timeout(50_000)),
         openWorkspace: (action, cwd) => openWorkspace(owner.id, action, cwd),
-        inspect: input => api.request(path + "-actions", input, AbortSignal.timeout(input.action === "report" ? 60_000 : 30_000)),
+        inspect: (input, signal) => {
+          const timeout = AbortSignal.timeout(input.action === "report" ? 60_000 : 30_000);
+          return api.request(path + "-actions", input, signal ? AbortSignal.any([signal, timeout]) : timeout);
+        },
         save: data => void load("settings", data),
         run: (action, fields) => void load("actions", { action, ...fields }),
         draft: owner.draft,

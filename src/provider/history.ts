@@ -3,9 +3,9 @@ import { constants } from "node:fs";
 import { lstat, open, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
-import { array, record, WebError, type WireObject } from "../protocol.ts";
+import { array, pick, record, WebError, type WireObject } from "../protocol.ts";
 import { clean, redactInline } from "../native-runtime-task-output.ts";
-import { inputText, str, Timeline, title, type Plan } from "./projection.ts";
+import { inputText, itemMessages, str, Timeline, title, type Plan } from "./projection.ts";
 import { busy, invalidReply, stale, type Rpc } from "./rpc.ts";
 
 const key = z.string().max(160).regex(/^[\w-]+$/u);
@@ -153,8 +153,64 @@ export async function listHistory(rpc: Rpc, fields: WireObject) {
   return { rows, nextCursor: str(response.nextCursor) || undefined };
 }
 
+// Codex sends starts and deltas before a running item reaches thread/turns/list.
+// Keep only unfinished display fields, and join them to a verified turn on read.
+export class NativeAgentActivity {
+  readonly #children = new Map<string, Map<string, { turn: string; item: WireObject }>>();
+
+  watch(id: string) {
+    if (!key.safeParse(id).success || this.#children.has(id)) return;
+    if (this.#children.size >= 100) this.#children.delete(this.#children.keys().next().value!);
+    this.#children.set(id, new Map());
+  }
+
+  clear() { this.#children.clear(); }
+
+  receive(thread: string, method: string, params: WireObject) {
+    const items = this.#children.get(thread);
+    if (!items) return;
+    if (method === "thread/closed" || method === "thread/archived") return this.#children.delete(thread);
+    if (method === "turn/started") return items.clear();
+    if (method === "turn/completed") {
+      const turn = record(params.turn).id;
+      for (const [id, live] of items) if (live.turn === turn) items.delete(id);
+      return;
+    }
+    const turn = str(params.turnId);
+    const item = record(params.item);
+    const id = str(item.id ?? params.itemId);
+    if (!turn || !id || id.length > 256 || turn.length > 256) return;
+    if (method === "item/started" && items.size < 16) {
+      if (item.type === "reasoning" || item.type === "userMessage") return;
+      const fields = pick(item, ["id", "type", "text", "command", "commandActions", "tool", "server", "query", "path"]);
+      if (JSON.stringify(fields).length <= 8192) items.set(id, { turn, item: fields });
+    } else if (method === "item/completed" && items.get(id)?.turn === turn) {
+      items.delete(id);
+    } else if (method === "item/agentMessage/delta" || method === "item/plan/delta") {
+      const live = items.get(id);
+      if (live?.turn === turn) live.item.text = (str(live.item.text) + str(params.delta)).slice(0, 32_000);
+    }
+  }
+
+  pending(thread: string, timeline: Timeline) {
+    const active = timeline.active;
+    if (!active) return [];
+    const items = new Map(active.items.map(item => [str(item.id), item]));
+    for (const [id, live] of this.#children.get(thread) ?? []) {
+      if (live.turn === active.turnId && !timeline.hydratedItems.has(id)) items.set(id, live.item);
+    }
+    return [...items.values()].flatMap(item => itemMessages(item, 0, false));
+  }
+}
+
+function commandText(call: WireObject) {
+  return call.type === "toolCall" && ["bash", "read", "ls", "grep"].includes(str(call.name))
+    ? str(record(call.arguments).command) : "";
+}
+
 // Older servers may ignore thread/list filters. Never accept a browser-provided native ID.
-export async function nativeAgents(rpc: Rpc, parent: string, cwd: string, route: string, id?: string): Promise<WireObject> {
+export async function nativeAgents(rpc: Rpc, parent: string, cwd: string, route: string, id?: string,
+  activity = new NativeAgentActivity()): Promise<WireObject> {
   const result = await rpc.request("thread/list", { parentThreadId: parent, cwd, sourceKinds: ["subAgentThreadSpawn"],
     modelProviders: [], sortKey: "updated_at", limit: 100 });
   if (!Array.isArray(result.data) || result.data.length > 100) throw invalidReply();
@@ -169,6 +225,7 @@ export async function nativeAgents(rpc: Rpc, parent: string, cwd: string, route:
     reasoning: title(text(row.reasoningEffort)), preview: title(text(row.preview)),
   });
   const children = result.data.map(record).filter(owns);
+  for (const row of children) activity.watch(str(row.id));
   if (!id) return { rows: children.map(summary), truncated: Boolean(result.nextCursor) };
   const child = children.find(row => token(row) === id);
   if (!child) throw stale();
@@ -178,19 +235,35 @@ export async function nativeAgents(rpc: Rpc, parent: string, cwd: string, route:
   const messages = [];
   let remaining = 64_000, truncated = timeline.truncated;
   let status = str(record(thread.status).type);
-  const rows = timeline.messages;
+  const rows = timeline.messages.concat(activity.pending(thread.id, timeline));
   const last = rows.at(-1);
   if (status === "idle" || status === "notLoaded") {
     if (last?.stopReason === "error") status = "failed";
     else if (last?.stopReason === "aborted") status = "interrupted";
     else if (last?.stopReason === "stop" && inputText(last.content)) status = "completed";
   }
-  for (const row of rows.reverse()) {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
     if (!remaining || messages.length === 120) { truncated = true; break; }
-    const content = text(row.role === "toolResult" ? row.toolName : inputText(row.content));
+    const block = record(array(row.content)[0]);
+    const call = block.type === "toolCall";
+    let content = inputText(row.content);
+    if (call) {
+      const args = record(block.arguments);
+      const preview = block.name === "web_search" ? str(args.query) :
+        block.name === "edit" || block.name === "view_image" ? str(args.path) : commandText(block);
+      content = [block.name, preview].filter(Boolean).join("\n");
+    } else if (row.role === "toolResult") {
+      // Only expose terminal text for a matched command. MCP payloads and file diffs stay private.
+      const source = record(array(rows[i - 1]?.content)[0]);
+      if (source.id !== row.toolCallId || source.name !== row.toolName || !commandText(source)) content = "";
+      content = [row.toolName, content].filter(Boolean).join("\n");
+    }
+    content = text(content);
     if (!content) continue;
-    const body = content.slice(0, remaining);
-    messages.push({ role: row.role, text: body, isError: row.isError === true });
+    const body = content.slice(0, call || row.role === "toolResult" ? Math.min(remaining, 4096) : remaining);
+    messages.push({ role: call ? "toolCall" : row.role, text: body, isError: row.isError === true,
+      ...(call && !row.stopReason && status === "active" && { running: true }) });
     remaining -= body.length;
     truncated ||= body.length < content.length;
   }
