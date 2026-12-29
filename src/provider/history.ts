@@ -1,8 +1,10 @@
+import { createHmac } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, realpath, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import { array, record, WebError, type WireObject } from "../protocol.ts";
+import { clean, redactInline } from "../native-runtime-task-output.ts";
 import { inputText, str, Timeline, title, type Plan } from "./projection.ts";
 import { busy, invalidReply, stale, type Rpc } from "./rpc.ts";
 
@@ -149,6 +151,50 @@ export async function listHistory(rpc: Rpc, fields: WireObject) {
   if (!Array.isArray(response.data)) throw invalidReply();
   const rows = historyRows(response.data.map(record), cwd, archived, !!rpc.socket);
   return { rows, nextCursor: str(response.nextCursor) || undefined };
+}
+
+// Older servers may ignore thread/list filters. Never accept a browser-provided native ID.
+export async function nativeAgents(rpc: Rpc, parent: string, cwd: string, route: string, id?: string): Promise<WireObject> {
+  const result = await rpc.request("thread/list", { parentThreadId: parent, cwd, sourceKinds: ["subAgentThreadSpawn"],
+    modelProviders: [], sortKey: "updated_at", limit: 100 });
+  if (!Array.isArray(result.data) || result.data.length > 100) throw invalidReply();
+  const owns = (row: WireObject) => row.cwd === cwd && row.id !== parent && key.safeParse(row.id).success &&
+    row.parentThreadId === parent && !row.attachedToThreadId &&
+    record(record(record(row.source).subAgent).thread_spawn).parent_thread_id === parent;
+  const token = (row: WireObject) => createHmac("sha256", route).update(str(row.id)).digest("hex");
+  const text = (value: unknown) => redactInline(clean(str(value))).text;
+  const summary = (row: WireObject) => ({
+    id: token(row), name: title(text(row.agentNickname)) || title(text(row.name)), role: title(text(row.agentRole)),
+    status: title(record(row.status).type), model: title(text(row.model)), provider: title(text(row.modelProvider)),
+    reasoning: title(text(row.reasoningEffort)), preview: title(text(row.preview)),
+  });
+  const children = result.data.map(record).filter(owns);
+  if (!id) return { rows: children.map(summary), truncated: Boolean(result.nextCursor) };
+  const child = children.find(row => token(row) === id);
+  if (!child) throw stale();
+  const thread = await readThread(rpc, str(child.id), cwd);
+  if (!owns(thread)) throw stale();
+  const timeline = await readTimeline(rpc, thread, [], true);
+  const messages = [];
+  let remaining = 64_000, truncated = timeline.truncated;
+  let status = str(record(thread.status).type);
+  const rows = timeline.messages;
+  const last = rows.at(-1);
+  if (status === "idle" || status === "notLoaded") {
+    if (last?.stopReason === "error") status = "failed";
+    else if (last?.stopReason === "aborted") status = "interrupted";
+    else if (last?.stopReason === "stop" && inputText(last.content)) status = "completed";
+  }
+  for (const row of rows.reverse()) {
+    if (!remaining || messages.length === 120) { truncated = true; break; }
+    const content = text(row.role === "toolResult" ? row.toolName : inputText(row.content));
+    if (!content) continue;
+    const body = content.slice(0, remaining);
+    messages.push({ role: row.role, text: body, isError: row.isError === true });
+    remaining -= body.length;
+    truncated ||= body.length < content.length;
+  }
+  return { ...summary(thread), status, messages: messages.reverse(), truncated };
 }
 
 function projectTurns(timeline: Timeline, turns: WireObject[], plans: readonly Plan[]) {

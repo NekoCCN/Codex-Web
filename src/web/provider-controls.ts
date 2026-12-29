@@ -9,6 +9,7 @@ import { choice, section, type PanelActions } from "./provider-panel.ts";
 import { resourceGroup, skillGroup } from "./provider-resources.ts";
 import { projectImport } from "./provider-import.ts";
 import { threadProjects } from "./provider-projects.ts";
+import { nativeAgents } from "./provider-agents.ts";
 import { tr, uiLocale } from "./locale.ts";
 
 const note = (value: string) => el("p", "muted small break", value);
@@ -164,7 +165,7 @@ function processes(state: Wire, { run }: PanelActions) {
 
 export function providerControls(state: Wire, actions: PanelActions) {
   const { run } = actions;
-  const parts: HTMLElement[] = [preferences(state, actions), review(actions), goal(state, actions)];
+  const parts: HTMLElement[] = [preferences(state, actions), review(actions), goal(state, actions), nativeAgents(actions)];
   if (Array.isArray(state.queue)) parts.push(queue(state, actions));
   if (Array.isArray(state.terminals)) parts.push(processes(state, actions));
   parts.push(workspaceChanges(str(state.diff), actions));

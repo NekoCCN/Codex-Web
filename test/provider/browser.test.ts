@@ -255,6 +255,32 @@ async function initialSession(f: Fixture, app: App) {
   return { id, path, send, answer, saved };
 }
 
+for (const screen of [compact, desktop]) native("Chromium opens native Codex child conversations from Agents at " + screen.width + "px", async () => {
+  await fixture(undefined, async (f, app) => {
+    const { id, send, answer } = await initialSession(f, app);
+    f.replies.push({ namespace: "multi_agent_v1", tool: "spawn_agent", args: { message: "Check formatting" } },
+      "Review completed", "Review completed");
+    await send("Delegate");
+    await answer("Review completed");
+    await using browser = launch(screen);
+    const ui = await open(browser, app, screen, id);
+    await ui.click("#runtime-open-subagents");
+    await ui.click("#open-codex-agents");
+    const panel = ui.section("nativeAgents");
+    await ui.contains(panel, "Check formatting");
+    await ui.fits();
+    const count = f.requests.length;
+    await ui.click(panel + " button", ui.label("查看对话和结果", "View transcript and result"));
+    await ui.contains(panel, "Review completed");
+    await ui.contains(panel, "gpt-5.4");
+    await ui.contains(panel, ui.label("已完成", "Completed"));
+    await ui.fits();
+    await ui.click(panel + " button", ui.label("返回列表", "Back to list"));
+    await ui.contains(panel, "Check formatting");
+    expect(f.requests).toHaveLength(count);
+  });
+}, 25000);
+
 for (const screen of [compact, desktop]) native("Chromium filters, previews and resets a local Pi palette at " + screen.width + "px", async () => {
   await fixture(undefined, async (f, app) => {
     const { root } = await installPeer(f.root);

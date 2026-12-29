@@ -6,7 +6,7 @@ const confirmProfile = z.literal(true);
 export const profileMutation = (action: unknown) =>
   ["preset_change", "skill_toggle", "plugin_manage", "mcp_toggle", "mcp_login", "mcp_reload", "provider_default", "experimental_toggle", "import_project", "marketplace_change"].includes(String(action));
 export const providerInspection = (action: unknown) =>
-  ["presets", "resources", "plugin_read", "mcp_login_status", "provider_review", "export_markdown", "import_inventory", "marketplace_sources", "project_inventory"].includes(String(action));
+  ["native_agents", "presets", "resources", "plugin_read", "mcp_login_status", "provider_review", "export_markdown", "import_inventory", "marketplace_sources", "project_inventory"].includes(String(action));
 const projectName = z.string().min(1).max(80).refine(name => name === name.trim() &&
   /^[\p{L}\p{N}][\p{L}\p{N}\p{M} _.,()（）·-]*$/u.test(name) &&
   !/(?:\.\.|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[\w-]{6,}|[a-z0-9_-]{36,})/iu.test(name));
@@ -27,6 +27,7 @@ export const presetValue = z.strictObject({
   label: z.string().max(256).regex(/^[^\p{Cc}\p{Cf}\p{Cs}]*$/u).optional(),
 });
 export const providerControl = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("native_agents"), id: opaque.optional() }),
   z.strictObject({ action: z.literal("presets"), slot: presetSlot.optional(), revision: opaque.optional() })
     .refine(item => (item.slot === undefined) === (item.revision === undefined)),
   z.strictObject({ action: z.literal("preset_change"), slot: presetSlot, revision: opaque,

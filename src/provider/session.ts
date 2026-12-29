@@ -8,7 +8,7 @@ import { array, pick, record, WebError, type WireObject } from "../protocol.ts";
 import { Catalog, levelName, modelRow, planOverride, settingsUpdate, settingsView, type Model, type PlanSource } from "./catalog.ts";
 import { providerControl, providerSettings, type ProviderControl, type ProviderOptions } from "./controls.ts";
 import { makeDialog, type Dialog } from "./dialogs.ts";
-import { checkThread, readInstructions, rememberPlan, saveBinding, type Binding } from "./history.ts";
+import { checkThread, nativeAgents, readInstructions, rememberPlan, saveBinding, type Binding } from "./history.ts";
 import { Items } from "./items.ts";
 import { inputText, markdownConversation, projectPlan, str, title, userInput, usageView, type Timeline } from "./projection.ts";
 import { disabledIds, Resources } from "./resources.ts";
@@ -793,6 +793,10 @@ export class Session {
         if (!parsed.success) throw badInput();
         const action = parsed.data;
         const local = directLocal === true && !this.#rpc.socket && !this.child && !this.archived;
+        if (action.action === "native_agents") {
+          if (this.child) throw badInput();
+          return nativeAgents(this.#rpc, this.id, this.cwd, this.route, action.id);
+        }
         if (action.action === "presets" || action.action === "preset_change") {
           if (!local) throw new WebError(403, "local_only", "终端预设仅限本机直连独立 Codex。");
           const run = () => presets(this.#catalog, this.cwd, this.route, action);
