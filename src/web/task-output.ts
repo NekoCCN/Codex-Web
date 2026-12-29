@@ -87,11 +87,11 @@ export function createTaskOutput() {
         selected.visible = visible;
         setModel(selected.model);
       }
-      detail.addEventListener("toggle", () => {
+      if (inTask) detail.addEventListener("toggle", () => {
         if (!detail.isConnected || detail.closest("[hidden]")) return;
-        if (inTask && !detail.open && selected?.host === host) reset();
+        if (!detail.open && selected?.host === host) reset();
       });
-      if (!inTask) openOutput();
+      else openOutput();
       function openOutput() {
         if (!visible()) return;
         reset();

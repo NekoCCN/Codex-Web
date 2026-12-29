@@ -3818,7 +3818,7 @@ function renderNativeDetails(view: View): void {
   const fallback = canShowSnapshot(data.tasks);
   const snapshot = fallback ? data.snapshot ?? "waiting" : undefined;
   taskOutput.keep(key => data.taskIndex.has(key));
-  taskReader.keep(key => data.taskIndex.has(key));
+  taskReader.keep(data.taskIndex);
   taskControls.keep(key => data.taskIndex.has(key));
   const active = document.activeElement;
   const outputFocus = active instanceof HTMLElement && active.closest("#runtime-subagent .task-output") ? active : undefined;
@@ -3842,8 +3842,7 @@ function renderNativeDetails(view: View): void {
       return api.request(`${path}/native-runtime/task/${key}/transcript${query}`, undefined, signal);
     } : undefined;
     taskOutput.bind(key, detail, host, actions, setModel, readOutput, (trigger, keyboard) => {
-      const task = nativeData?.taskIndex.get(key);
-      if (current === view && task) taskReader.open({ key, task, trigger, read: readOutput, readTranscript, keyboard });
+      if (current === view && nativeData?.taskIndex.has(key)) taskReader.open({ key, trigger, read: readOutput, readTranscript, keyboard });
     }, readTranscript);
   } }));
   taskReader.updateState(key => box("runtime-subagent").querySelector<HTMLElement>(`.task-run[data-task-key="${key}"] summary .execution-state`)?.dataset.state);

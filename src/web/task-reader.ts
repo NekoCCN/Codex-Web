@@ -11,8 +11,27 @@ export function floatingTaskReader(dialog: HTMLDialogElement, elements: {
 }, compact: MediaQueryList, fallback: () => HTMLElement) {
   const { title, model, state, host, closeButton } = elements;
   const output = createTaskOutput();
+  const picker = document.createElement("select");
+  picker.id = "task-reader-switch";
+  picker.setAttribute("aria-label", tr("切换子代理", "Switch subagent"));
+  title.after(picker);
+  let tasks: ReadonlyMap<string, TaskExecution> = new Map();
   let selected: { key: string; trigger: HTMLButtonElement } | undefined;
   let observedStatus: string | undefined;
+  function choices() {
+    if (!selected) return;
+    picker.hidden = tasks.size < 2;
+    title.hidden = !picker.hidden;
+    let i = 0;
+    for (const [key, task] of tasks) {
+      const label = `#${i + 1} · ${task.title || task.description || tr("子代理", "Subagent")}`;
+      const option = picker.options[i];
+      if (option?.value !== key || option.text !== label) picker.options[i] = new Option(label, key);
+      i++;
+    }
+    if (picker.length !== i) picker.length = i;
+    if (picker.value !== selected.key) picker.value = selected.key;
+  }
   function facts(task?: TaskExecution, status = "") {
     state.textContent = observedStatus ?? status;
     state.hidden = !state.textContent;
@@ -26,6 +45,8 @@ export function floatingTaskReader(dialog: HTMLDialogElement, elements: {
     selected = undefined;
     observedStatus = undefined;
     output.reset();
+    picker.onchange = null;
+    picker.replaceChildren();
     title.textContent = "";
     facts();
     delete dialog.dataset.taskState;
@@ -59,32 +80,48 @@ export function floatingTaskReader(dialog: HTMLDialogElement, elements: {
       close(dialog.contains(document.activeElement));
       return true;
     },
-    keep(has: (key: string) => boolean) { if (selected && !has(selected.key)) close(); },
-    open({ key, task, trigger, read, readTranscript, keyboard }: {
-      readonly key: string; readonly task: TaskExecution; readonly trigger: HTMLButtonElement;
+    keep(index: ReadonlyMap<string, TaskExecution>) {
+      tasks = index;
+      if (selected && !tasks.has(selected.key)) close();
+      else choices();
+    },
+    open({ key, trigger, read, readTranscript, keyboard }: {
+      readonly key: string; readonly trigger: HTMLButtonElement;
       readonly read: (key: string, cursor: string | undefined, signal: AbortSignal) => Promise<Wire>;
       readonly readTranscript?: (key: string, cursor: string | undefined, signal: AbortSignal) => Promise<Wire>;
       readonly keyboard: boolean;
     }) {
       if (dialog.open && selected?.key === key) { closeButton.focus(); return; }
       close();
-      selected = { key, trigger };
-      const summary = trigger.closest(".task-run")?.querySelector("summary");
-      const stage = summary?.querySelector<HTMLElement>(".execution-state")?.dataset.state;
-      if (stage) dialog.dataset.taskState = stage;
-      title.textContent = task.title || summary?.querySelector(".execution-heading strong")?.textContent || tr("子代理", "Subagent");
-      facts(task, summary?.querySelector(".execution-state")?.textContent);
+      function show(key: string) {
+        const task = tasks.get(key);
+        if (!task) return close();
+        output.reset();
+        selected = { key, trigger };
+        observedStatus = undefined;
+        delete dialog.dataset.taskArrival;
+        const summary = document.querySelector(`.task-run[data-task-key="${key}"] summary`);
+        const stage = summary?.querySelector<HTMLElement>(".execution-state");
+        if (stage?.dataset.state) dialog.dataset.taskState = stage.dataset.state;
+        else delete dialog.dataset.taskState;
+        title.textContent = task.title || summary?.querySelector(".execution-heading strong")?.textContent || tr("子代理", "Subagent");
+        choices();
+        facts(task, stage?.textContent);
+        output.bind(key, dialog, host, undefined, (effective, status) => {
+          if (!status) { facts(); return; }
+          const data = object(effective);
+          const provider = str(data.provider), id = str(data.modelId), reasoning = str(data.reasoning);
+          facts(provider && id ? { ...task, effectiveModel: `${provider}/${id}`, reasoning } : tasks.get(key), status);
+        }, read, undefined, readTranscript);
+        if (host.parentElement) host.parentElement.scrollTop = 0;
+      }
+      picker.onchange = () => show(picker.value);
+      show(key);
+      if (!selected) return;
       dialog.toggleAttribute("data-keyboard-open", keyboard);
       if (compact.matches) dialog.showModal();
       else dialog.show();
       closeButton.focus({ preventScroll: true });
-      output.bind(key, dialog, host, undefined, (effective, status) => {
-        if (!status) { facts(); return; }
-        const data = object(effective);
-        const provider = str(data.provider), id = str(data.modelId), reasoning = str(data.reasoning);
-        facts(provider && id ? { ...task, effectiveModel: `${provider}/${id}`, reasoning } : task, status);
-      }, read, undefined, readTranscript);
-      if (host.parentElement) host.parentElement.scrollTop = 0;
     },
   };
 }

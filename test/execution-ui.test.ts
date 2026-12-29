@@ -611,6 +611,41 @@ browserTest("keyboard reaches the native controls in a short 390px inspector", a
   });
 }, 15_000);
 
+browserTest("switching same-title children cancels the old read and ignores its late reply", async () => {
+  await workbench(390, 844, "light", async (browser, _, writes) => {
+    await clickInPane(browser, "#runtime-open-subagents");
+    await clickInPane(browser, ".task-run > summary");
+    await browser.evaluate(`(() => {
+      const request = window.fetch;
+      window.fetch = (input, init) => {
+        if (!String(input).endsWith("/transcript")) return request(input, init);
+        const reply = content => Response.json({ status: "ok", source: "journal", taskStatus: "completed",
+          messages: [{ role: "assistant", content }] });
+        if (String(input).includes("${otherKey}")) return Promise.resolve(reply("Second answer"));
+        window.pendingReaderSignal = init.signal;
+        return new Promise(resolve => { window.finishReader = () => resolve(reply("Stale first answer")); });
+      };
+    })()`);
+    await clickInPane(browser, ".task-reader-open");
+    await wait(browser, visible("#task-reader-switch"));
+    expect(await browser.evaluate(`(() => {
+      const select = document.querySelector("#task-reader-switch");
+      const before = select.value;
+      select.value = "${otherKey}";
+      select.dispatchEvent(new Event("change"));
+      return [before, select.value, window.pendingReaderSignal.aborted, select.options[0].text !== select.options[1].text];
+    })()`)).toEqual([taskKey, otherKey, true, true]);
+    await wait(browser, text("#task-reader-content", "Second answer"));
+    await browser.evaluate("window.finishReader()");
+    await frames(browser);
+    expect(await browser.evaluate(text("#task-reader-content", "Second answer"))).toBe(true);
+    expect(await browser.evaluate(text("#task-reader-content", "Stale first answer"))).toBe(false);
+    expect(await browser.evaluate(text("#task-reader-model", "fixture/fast"))).toBe(true);
+    await browser.press("Escape");
+    expect(writes).toEqual([]);
+  }, undefined, "en", undefined, () => new Response(null, { status: 404 }));
+}, 12000);
+
 browserTest("active child previews replace drafts and tool output without duplicating the final reply", async () => {
   let stage = 0;
   const content = "#task-reader-content";
