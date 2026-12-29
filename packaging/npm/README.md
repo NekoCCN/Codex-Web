@@ -22,8 +22,8 @@ codex-web --help
 在已安装依赖的源码目录运行 `bun run npm:pack`。将 `dist/npm` 中的安装包和校验文件复制到目标机器。在该目录下执行以下 Linux 命令。
 
 ```sh
-sha256sum -c codex-web-0.1.2.tgz.sha256 &&
-  npm install --global --offline --ignore-scripts ./codex-web-0.1.2.tgz
+sha256sum -c codex-web-0.1.3.tgz.sha256 &&
+  npm install --global --offline --ignore-scripts ./codex-web-0.1.3.tgz
 ```
 
 ## 运行设置
@@ -43,9 +43,13 @@ sha256sum -c codex-web-0.1.2.tgz.sha256 &&
 
 用 `/tasks` 查看本会话的子任务，包括主模型发起的任务。展开一项可查看模型、输出和子对话。任务运行期间可以发消息或取消。用 `/agents` 打开「单次派发」，直接选本机子代理或 ACP 后端，无需配置角色。
 
+同时运行多项任务时，点「悬浮阅读」，用顶部菜单切换子代理。每项都有独立的对话、工具调用和结果。窗口可见时，工作台约每 750 毫秒读取一次进行中的记录。后端提供增量输出时，命令结束前就能看到预览。
+
 工作台派发的本机子任务只把当前项目设为工作区根目录。配置里附加的其他目录仍由父会话使用。
 
 新建的独立 Web 会话通过 [Codex 动态工具](https://developers.openai.com/codex/app-server/) 提供 `subagent`，同时保留原生 `spawn_agent`。点「查看 Codex 原生子代理」可只读查看同一工作目录下最近 100 个直属子线程。每个线程最多显示 120 条记录、64,000 个字符。这里的模型是 Codex 报告的线程配置。
+
+打开一个原生子线程即可跟踪回复和正在运行的工具。命令完成后会显示匹配的终端输出。MCP 工具的原始结果和文件差异不会出现在这里。
 
 模型发起 Web 子任务时，请先核对目标和任务内容再确认。
 

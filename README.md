@@ -76,8 +76,8 @@ Run `bun run npm:pack` in the checkout to build both distributions. The npm laun
 
 ```sh
 cd dist/npm
-sha256sum -c codex-web-0.1.2.tgz.sha256 &&
-  npm install --global --offline --ignore-scripts ./codex-web-0.1.2.tgz
+sha256sum -c codex-web-0.1.3.tgz.sha256 &&
+  npm install --global --offline --ignore-scripts ./codex-web-0.1.3.tgz
 codex-web --version
 ```
 
@@ -86,9 +86,9 @@ Run `codex-web tui` **from your project directory** and select the Web start opt
 For a Bun-only deployment of the workbench, copy the archive and matching checksum from `dist/` to an empty directory on a host with Codex installed. Verify and extract them there, then point the server at an existing project:
 
 ```sh
-sha256sum -c codex-web-0.1.2.tar.gz.sha256 &&
-  tar -xzf codex-web-0.1.2.tar.gz &&
-  CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun codex-web-0.1.2/dist/server.js
+sha256sum -c codex-web-0.1.3.tar.gz.sha256 &&
+  tar -xzf codex-web-0.1.3.tar.gz &&
+  CODEX_WEB_WORKSPACES="$HOME/OpenProjects/my-project" bun codex-web-0.1.3/dist/server.js
 ```
 
 ## Working across sessions
@@ -173,7 +173,11 @@ Manual-only skills retain that policy. The bridge supports text and selected ref
 
 Open `/tasks` to inspect this session’s workers, including tasks started by the model. Expand a task for its model, output and conversation. You can message or cancel a live worker. In `/agents`, choose **Run a subagent** and pick the local worker or an ACP backend directly. Roles and categories are optional.
 
+For parallel tasks, open **Floating reader** and switch workers from the menu at the top. Each conversation has its own tool calls and results. The visible reader checks active tasks about every 750 ms and previews output when the backend streams it.
+
 New standalone Web threads expose a [Codex dynamic tool](https://developers.openai.com/codex/app-server/) called `subagent`. Codex keeps its built-in `spawn_agent`. Choose **View Codex subagents** to inspect up to 100 direct child threads in this workspace. Each read-only view shows up to 120 entries and 64,000 characters. The model shown there is the reported thread setting.
+
+Open a native child thread to follow its replies and running tools. Completed commands show matching terminal output. Raw MCP results and file diffs stay private.
 
 To try it, ask the model to list available backends and delegate a small read-only task. Confirm the destination and prompt in the workbench. The Web tool accepts a `prompt` alone for local work or a `backend` for ACP. It also accepts `subagent_type` or `category`. Choose only one target. Set `run_in_background` to keep working while the child runs. The tool can list recent delegated tasks, query a backend's models, or use `task_id` to read output or cancel a run.
 
